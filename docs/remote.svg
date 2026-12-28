@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="425 240 350 850" width="350" height="850">
+<defs>
+    <linearGradient id="shell"><stop stop-color="#cdd8e2"/><stop offset=".1" stop-color="#eef3f7"/><stop offset=".31" stop-color="#fff"/><stop offset=".62" stop-color="#f8fafc"/><stop offset=".92" stop-color="#e2e8ee"/><stop offset="1" stop-color="#ced8e1"/></linearGradient>
+    <linearGradient id="cap" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#edf2f7"/></linearGradient>
+    <linearGradient id="soft" x2="0" y2="1"><stop stop-color="#c5d1dd"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <linearGradient id="foot" x2="1" y2=".3"><stop stop-color="#092346"/><stop offset="1" stop-color="#083d56"/></linearGradient>
+    <filter id="remote" x="-45%" width="200%" y="-15%" height="140%"><feDropShadow dx="5" dy="16" stdDeviation="19" flood-color="#133059" flood-opacity=".21"/></filter>
+    <filter id="raised" x="-35%" width="180%" y="-30%" height="175%"><feDropShadow dx="0" dy="3" stdDeviation="2.2" flood-color="#1f3657" flood-opacity=".24"/></filter>
+    <g id="key" filter="url(#raised)"><circle r="38" fill="#cdd7e0"/><circle r="37" cy="-1" fill="url(#cap)" stroke="white" stroke-width="1.6"/></g>
+    <g id="small" filter="url(#raised)"><circle r="26" fill="url(#cap)" stroke="white" stroke-width="1.6"/></g>
+
+    <linearGradient id="paper" x2=".15" y2="1"><stop stop-color="#f6fbff"/><stop offset=".63" stop-color="#fff"/><stop offset="1" stop-color="#f3f8ff"/></linearGradient>
+    <linearGradient id="sky" x1=".05" x2=".98" y1=".45" y2=".21"><stop stop-color="#f3fbff"/><stop offset=".48" stop-color="#e2f4ff"/><stop offset="1" stop-color="#9bd8ff"/></linearGradient>
+    <linearGradient id="swoosh" x2="1" y2="0"><stop stop-color="#b7f0ff" stop-opacity=".1"/><stop offset=".42" stop-color="#69d4ff"/><stop offset="1" stop-color="#086dff"/></linearGradient>
+    <linearGradient id="deep" x2="1" y2=".15"><stop stop-color="#0d2952"/><stop offset=".75" stop-color="#06409b"/><stop offset="1" stop-color="#0957c6"/></linearGradient>
+    <radialGradient id="halo"><stop stop-color="#c5dfff"/><stop offset="1" stop-color="#c1e9ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="softWhite"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" patternUnits="userSpaceOnUse" width="14" height="14"><circle cx="5" cy="5" r="1.7" fill="#68aaff" opacity=".3"/></pattern>
+    <g id="star"><path d="M0-15Q1-1 15 0Q1 1 0 15Q-1 1-15 0Q-1-1 0-15"/></g>
+    <g id="mic"><rect x="-7" y="-17" width="14" height="23" rx="7"/><path d="M-13 0a13 13 0 0 0 26 0M0 14v6m-6 0H6"/></g>
+    <style>
+    text{font-family:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#092446}
+    .strong{font-weight:700;letter-spacing:-1px}
+    .label{font-weight:650;font-size:35px;letter-spacing:.1px}
+    .sub{font-size:27px;font-weight:400;fill:#344f71}
+    .small{font-size:22px;font-weight:500;fill:#455d79}
+    .tech{font-family:"Avenir Next",Helvetica,Arial,sans-serif;font-weight:600}
+    .wire{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+    .symbol{fill:none;stroke:#17283d;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs><g filter="url(#remote)">
+    <rect x="713" y="449" width="16" height="108" rx="8" fill="#bbc7d3"/>
+    <rect x="717" y="451" width="12" height="51" rx="5" fill="url(#soft)"/>
+    <rect x="717" y="504" width="12" height="51" rx="5" fill="url(#soft)"/>
+    <rect x="477" y="283" width="246" height="761" rx="123" fill="url(#shell)" stroke="#afc5df" stroke-width="1"/>
+    <rect x="480" y="285" width="240" height="756" rx="120" fill="none" stroke="#fff" stroke-width="2" opacity=".86"/>
+  </g>
+  <g transform="translate(600,403)">
+    <circle r="108" fill="#d0d8df"/>
+    <circle r="106" fill="url(#cap)" stroke="white" stroke-width="1.5" filter="url(#raised)"/>
+    <g fill="#a6b6c6"><circle cy="-87" r="3.5"/><circle cy="87" r="3.5"/><circle cx="-87" r="3.5"/><circle cx="87" r="3.5"/></g>
+    <circle r="41" fill="#dbe3eb"/><use href="#key"/>
+  </g>
+  <use href="#key" x="543" y="559"/>
+  <path class="symbol" d="M556 558h-26l10-10m-10 10l10 10"/>
+  <circle cx="657" cy="559" r="38" fill="#101e32" filter="url(#raised)"/>
+  <g fill="#fff"><circle cx="647" cy="559" r="10"/><circle cx="665" cy="552" r="5.3"/><circle cx="665" cy="566" r="5.3"/><circle cx="677" cy="549" r="3"/></g>
+  <use href="#key" x="543" y="658"/><use href="#key" x="657" y="658"/>
+  <path fill="#17283d" d="M525 655l18-15 18 15-3 3-15-12-15 12zm5 2 13-10 13 10v14h-10v-10h-6v10h-10z"/>
+  <path fill="#17283d" d="M640 652h7l10-10v31l-10-10h-7z"/>
+  <path class="symbol" d="m663 653 11 11m0-11-11 11" style="stroke-width:3"/>
+  <use href="#key" x="543" y="757"/><use href="#key" x="657" y="757"/>
+  <text text-anchor="middle" x="543" y="761" style="font:bold 13.6px Arial,sans-serif;fill:#212d39">YouTube</text>
+  <text text-anchor="middle" x="657" y="761" style="font:bold 13.7px Arial,sans-serif;fill:#cc2136">NETFLIX</text>
+  <rect x="512" y="830" width="176" height="58" rx="29" fill="url(#soft)"/>
+  <use href="#small" x="543" y="859"/><use href="#small" x="657" y="859"/>
+  <rect x="595" y="857" width="10" height="4" rx="2" fill="#445463"/>
+  <path class="symbol" style="stroke-width:2.7" d="M537 850a11 11 0 1 0 12 0m-6-4v13m115-6v-5h-12v22h12v-5m-6-6h17l-5-5m5 5-5 5"/>
+<circle cx="600" cy="963" r="4.5" fill="#c8d3dd"/></svg>

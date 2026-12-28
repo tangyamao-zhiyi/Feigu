@@ -21,3 +21,7 @@ swiftc -module-cache-path "$PWD/.build/cache" Sources/ATVV/*.swift Sources/Core/
 bash Tests/Daily/run.sh
 
 bash Tests/SkyMic/run.sh
+
+swiftc -module-cache-path "$PWD/.build/cache" Sources/Core/FeiguLanguage.swift Tests/InterfaceLanguage/main.swift -o .build/check-language
+.build/check-language -FeiguInterfaceLanguage zh
+.build/check-language -FeiguInterfaceLanguage en

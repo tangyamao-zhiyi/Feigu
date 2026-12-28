@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "Feigu";
+"CFBundleName" = "Feigu";
+"NSBluetoothAlwaysUsageDescription" = "Connect to the Chromecast remote for audio capture, preview and optional local dictation. Send on release submits the transcript to the active chat.";
+"NSBluetoothPeripheralUsageDescription" = "Detect buttons and microphone data from the Chromecast remote.";

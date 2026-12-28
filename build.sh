@@ -11,6 +11,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources/Licenses" .build/cache
 swiftc -target arm64-apple-macosx13.0 -swift-version 5 -O -module-cache-path "$PWD/.build/cache" Sources/ATVV/*.swift Sources/Core/*.swift Sources/App/*.swift -o "$contents/MacOS/AIVoiceRemote"
 cp Info.plist "$contents/"
 cp Resources/AppIcon.icns "$contents/Resources/"
+cp -R Resources/*.lproj "$contents/Resources/"
 cp Licenses/* "$contents/Resources/Licenses/"
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - --timestamp=none "$bundle"

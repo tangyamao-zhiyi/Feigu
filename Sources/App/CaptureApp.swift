@@ -125,9 +125,9 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func selectRecordingFolder() {
         guard canChooseFolder else { return }
         let panel = NSOpenPanel()
-        panel.title = "录音保存位置"
-        panel.message = "选择保存 WAV 录音的文件夹"
-        panel.prompt = "选择文件夹"
+        panel.title = fg("录音保存位置")
+        panel.message = fg("选择保存 WAV 录音的文件夹")
+        panel.prompt = fg("选择文件夹")
         panel.directoryURL = saveFolder ?? FileManager.default.urls(for:.musicDirectory,in:.userDomainMask).first
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -348,7 +348,7 @@ struct Envelope: View {
                 let style = live && j >= 0 ? Color.teal : Color.secondary.opacity(j < 0 ? 0.20 : 0.55)
                 ctx.fill(Path(roundedRect:bar,cornerRadius:2),with:.color(style))
             }
-        }.accessibilityLabel("最近 120 帧音频峰值波形")
+        }.accessibilityLabel(fg("最近 120 帧音频峰值波形"))
     }
 }
 private struct SettingsGroup<Content:View>:View {
@@ -369,7 +369,7 @@ struct ControlTitle:View {
         HStack(spacing:9) {
             Image(systemName:symbol).frame(width:18).foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
-            Text(title).fontWeight(.medium)
+            Text(fg(title)).fontWeight(.medium)
         }.fixedSize()
     }
 }
@@ -381,7 +381,7 @@ struct DiagnosticsHeader:View {
             HStack(spacing:8) {
                 ControlTitle("测试与诊断","waveform.path.ecg")
                 Spacer(minLength:4)
-                Text(expanded ? "收起" : "展开").font(.callout).foregroundStyle(Color.accentColor)
+                Text(fg(expanded ? "收起" : "展开")).font(.callout).foregroundStyle(Color.accentColor)
                 Image(systemName:expanded ? "chevron.up" : "chevron.down")
                     .font(.caption.bold()).foregroundStyle(.secondary)
             }
@@ -390,12 +390,13 @@ struct DiagnosticsHeader:View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("测试与诊断")
-        .accessibilityValue(expanded ? "已展开" : "已收起")
+        .accessibilityLabel(fg("测试与诊断"))
+        .accessibilityValue(fg(expanded ? "已展开" : "已收起"))
     }
 }
 
 struct CaptureView:View {
+    @AppStorage(FeiguLanguage.key) private var language = FeiguLanguage.initial
     @ObservedObject var model:CaptureModel
     @ObservedObject var sender:VoiceSender
     init(model:CaptureModel) {
@@ -441,26 +442,30 @@ struct CaptureView:View {
                 .resizable().interpolation(.high).scaledToFit()
                 .frame(width:48,height:48).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:5) {
-                Text("飞咕").font(.title2.bold())
+                Text(fg("飞咕")).font(.title2.bold())
                 HStack(spacing:6) {
                     Circle().fill(state.ready ? Color.teal : .secondary).frame(width:7,height:7)
-                    Text(state.ready ? "Chromecast 已连接 · 语音就绪" : state.linked ? "蓝牙已连接" : "蓝牙未连接")
+                    Text(fg(state.ready ? "Chromecast 已连接 · 语音就绪" : state.linked ? "蓝牙已连接" : "蓝牙未连接"))
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            Toggle("自动连接",isOn:Binding(get:{model.autoConnect},set:model.setAutoConnect))
+            Picker("语言 / Language", selection:$language) {
+                Text("中文").tag("zh")
+                Text("English").tag("en")
+            }.labelsHidden().frame(width:98).help("语言 / Language")
+            Toggle(fg("自动连接"),isOn:Binding(get:{model.autoConnect},set:model.setAutoConnect))
                 .toggleStyle(.checkbox).font(.callout)
-                .help("启动时连接上次使用的遥控器。主动断开会取消自动连接。")
-            Button(state.running ? "断开连接" : "连接遥控器") { model.connection() }
+                .help(fg("启动时连接上次使用的遥控器。主动断开会取消自动连接。"))
+            Button(fg(state.running ? "断开连接" : "连接遥控器")) { model.connection() }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                .help(state.running ? "断开并关闭自动连接" : "连接遥控器")
+                .help(fg(state.running ? "断开并关闭自动连接" : "连接遥控器"))
         }
     }
     private var waveform:some View {
         VStack(spacing:8) {
             HStack {
-                Label(status,systemImage:state.savingAudio ? "record.circle.fill" : active ? "mic.fill" : "mic")
+                Label(fg(status),systemImage:state.savingAudio ? "record.circle.fill" : active ? "mic.fill" : "mic")
                     .font(.headline).foregroundStyle(state.savingAudio ? Color.red : active ? Color.teal : Color.primary)
                     .fixedSize(horizontal:false,vertical:true)
                 Spacer()
@@ -477,28 +482,28 @@ struct CaptureView:View {
             Spacer()
             switch state.preview {
             case .playable:
-                Picker("试听音效",selection:Binding(get:{model.effect},set:model.chooseMode)) {
-                    ForEach(ListeningMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width:155)
-                Button(model.playing || model.preparing ? "停止" : "播放") { model.play() }
+                Picker(fg("试听音效"),selection:Binding(get:{model.effect},set:model.chooseMode)) {
+                    ForEach(ListeningMode.allCases,id:\.self) { Text(fg($0.rawValue)).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width:FeiguLanguage.current == "en" ? 198 : 155)
+                Button(fg(model.playing || model.preparing ? "停止" : "播放")) { model.play() }
                     .buttonStyle(.borderedProminent)
-                Button("清除") { model.previewSetting(false) }
+                Button(fg("清除")) { model.previewSetting(false) }
             case .capturing:
-                Text(state.previewFull ? "已暂存前 90 秒" : String(format:"%.1f / 90 秒",state.previewDuration))
+                Text(fg(state.previewFull ? "已暂存前 90 秒" : String(format:"%.1f / 90 秒",state.previewDuration)))
                     .monospacedDigit().foregroundStyle(.secondary)
             case .armed,.off:
-                if state.preview == .armed { Text("仅试听，不发送").foregroundStyle(.secondary) }
-                Toggle("试听下一次",isOn:Binding(get:{state.preview == .armed},set:model.previewSetting))
+                if state.preview == .armed { Text(fg("仅试听，不发送")).foregroundStyle(.secondary) }
+                Toggle(fg("试听下一次"),isOn:Binding(get:{state.preview == .armed},set:model.previewSetting))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .disabled(active || !state.ready || sender.centerEnabled)
-                    .help("仅下一次收音可回放，最多 90 秒，不保存、不发送。")
+                    .help(fg("仅下一次收音可回放，最多 90 秒，不保存、不发送。"))
             }
         }.frame(minHeight:39)
     }
     private func metric(_ name:String,_ value:String)->some View {
         VStack(alignment:.leading,spacing:3) {
-            Text(name).font(.callout).foregroundStyle(.secondary)
-            Text(value).monospacedDigit()
+            Text(fg(name)).font(.callout).foregroundStyle(.secondary)
+            Text(fg(value)).monospacedDigit()
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private var diagnostics:some View {
@@ -509,21 +514,21 @@ struct CaptureView:View {
                 Divider()
             } else if sender.dailyActive {
                 HStack {
-                    Text(sender.label)
+                    Text(fg(sender.label))
                     Spacer()
                     if !sender.checkTapsOnly && !sender.skyVoice {
-                        Button("测试短按（不发送）") { sender.setTapCheck(true) }.disabled(busy)
+                        Button(fg("测试短按（不发送）")) { sender.setTapCheck(true) }.disabled(busy)
                     }
                 }
                 if let reason = sender.firstTapBlock {
-                    Text("首次拦截 · " + reason).font(.callout).foregroundStyle(.secondary)
+                    Text(fg("首次拦截 · " + reason)).font(.callout).foregroundStyle(.secondary)
                 }
                 Divider()
             }
             HStack {
-                Text(state.hardware.isEmpty ? "收音统计" : state.hardware).foregroundStyle(.secondary)
+                Text(fg(state.hardware.isEmpty ? "收音统计" : state.hardware)).foregroundStyle(.secondary)
                 Spacer()
-                Button("导出诊断日志…") { model.exportLog() }
+                Button(fg("导出诊断日志…")) { model.exportLog() }
             }
             HStack {
                 metric("采样率",m.rate == 0 ? "—" : "\(m.rate) Hz")
@@ -531,19 +536,19 @@ struct CaptureView:View {
                 metric("有效帧 / 通知","\(m.frames) / \(m.notifications)")
                 metric("最大帧间隔",String(format:"%.1f ms",m.gap*1000))
             }
-            if !state.recentGestures.isEmpty { Text("最近按键　" + state.recentGestures.joined(separator:" → ")) }
-            if !state.centerStatus.isEmpty { Text(state.centerStatus) }
+            if !state.recentGestures.isEmpty { Text(fg("最近按键　" + state.recentGestures.joined(separator:" → "))) }
+            if !state.centerStatus.isEmpty { Text(fg(state.centerStatus)) }
             HStack {
-                Text(state.long ? "连续 60 秒已达标" : "连续 60 秒待验证")
+                Text(fg(state.long ? "连续 60 秒已达标" : "连续 60 秒待验证"))
                 Spacer()
-                Text("连续启停 \(state.streak) 次 · 最佳 \(state.best) / 20")
+                Text(fg("连续启停 \(state.streak) 次 · 最佳 \(state.best) / 20"))
                 Spacer()
-                Text("近满幅 \(m.clipped)")
+                Text(fg("近满幅 \(m.clipped)"))
             }
             if !active && state.ready && state.reason == "release", let issue = m.issue, state.gesture != .tap {
-                Text("未计入连续启停，" + issue).foregroundStyle(.orange)
+                Text(fg("未计入连续启停，" + issue)).foregroundStyle(.orange)
             }
-            if state.dropped > 0 { Text("已覆盖最早的 \(state.dropped) 条事件。").foregroundStyle(.orange) }
+            if state.dropped > 0 { Text(fg("已覆盖最早的 \(state.dropped) 条事件。")).foregroundStyle(.orange) }
         }.font(.callout).fixedSize(horizontal:false,vertical:true)
     }
     var body:some View {
@@ -577,11 +582,11 @@ struct CaptureView:View {
         Group {
             if let text = sender.unsavedTranscript {
                 HStack {
-                    DisclosureGroup((sender.writeIssue ?? "上次未完整写入") + " · 查看听写（60 秒）",isExpanded:$model.showTranscript) {
+                    DisclosureGroup(fg((sender.writeIssue ?? "上次未完整写入") + " · 查看听写（60 秒）"),isExpanded:$model.showTranscript) {
                         ScrollView { Text(text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
                             .frame(maxHeight:80)
                     }
-                    Button("清除") { sender.discardTranscript() }
+                    Button(fg("清除")) { sender.discardTranscript() }
                 }.onDisappear { model.showTranscript = false }
             }
             if #available(macOS 26.0,*) {
@@ -600,7 +605,7 @@ struct CaptureView:View {
                 }
             }
             if !model.feedback.isEmpty {
-                Text(model.feedback).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(fg(model.feedback)).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
             VStack(spacing:0) {
                 DiagnosticsHeader(expanded:$model.showDetails)
@@ -623,9 +628,9 @@ private struct DailyControls:View {
     private var busy:Bool { model.state.phase != .idle || model.state.centerBusy }
     private func row(_ key:String, _ action:String) -> some View {
         HStack(spacing:8) {
-            Text(key).fontWeight(.medium).frame(width:91,alignment:.leading)
-            Text(action).foregroundStyle(.secondary)
-        }.fixedSize().frame(maxWidth:.infinity,alignment:.leading)
+            Text(fg(key)).fontWeight(.medium).frame(width:91,alignment:.leading)
+            Text(fg(action)).foregroundStyle(.secondary)
+        }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
     }
     private typealias VoiceChoiceState<Value> = SwiftUI.State<Value>
     @VoiceChoiceState private var showSkyChoice = false
@@ -635,41 +640,41 @@ private struct DailyControls:View {
             ControlTitle("Skydive 实时语音","mic")
             Spacer()
             if sender.remembersSkyRelay {
-                Text("已记住此遥控器").font(.callout).foregroundStyle(.secondary)
-                Button("取消记住") { sender.forgetSkyRelay() }
-                    .help("结束飞咕的 Skydive 麦克风连接，下次重新确认。")
+                Text(fg("已记住此遥控器")).font(.callout).foregroundStyle(.secondary)
+                Button(fg("取消记住")) { sender.forgetSkyRelay() }
+                    .help(fg("结束飞咕的 Skydive 麦克风连接，下次重新确认。"))
             } else {
-                Text("短按 Netflix 进入").font(.callout).foregroundStyle(.secondary)
-                Button("记住此遥控器…") {
+                Text(fg("短按 Netflix 进入")).font(.callout).foregroundStyle(.secondary)
+                Button(fg("记住此遥控器…")) {
                     proposedRemote=sender.dailyRemote
                     showSkyChoice=true
                 }.disabled(busy || !sender.idleForDaily)
             }
         }.frame(minHeight:38)
-        .alert("允许并记住这只遥控器？",isPresented:$showSkyChoice,presenting:proposedRemote) { remote in
-            Button("取消",role:.cancel) {}
-            Button("允许并记住") { sender.rememberSkyForNextEntry(remote) }
+        .alert(fg("允许并记住这只遥控器？"),isPresented:$showSkyChoice,presenting:proposedRemote) { remote in
+            Button(fg("取消"),role:.cancel) {}
+            Button(fg("允许并记住")) { sender.rememberSkyForNextEntry(remote) }
         } message:{ _ in
-            Text("下次按 Netflix 进入 Skydive 时，飞咕将自动允许系统代收。只有长按黑键且 Skydive 已开麦才传声。Mac 无法区分共用系统收音的应用，其他应用也可能听到。使用前请在控制中心确认只有 Skydive 用麦克风。现在不会开麦，可随时取消记住。")
+            Text(fg("下次按 Netflix 进入 Skydive 时，飞咕将自动允许系统代收。只有长按黑键且 Skydive 已开麦才传声。Mac 无法区分共用系统收音的应用，其他应用也可能听到。使用前请在控制中心确认只有 Skydive 用麦克风。现在不会开麦，可随时取消记住。"))
         }
     }
     @ViewBuilder private var skyConsent:some View {
         if sender.skyVoice && sender.skyRelayDetected && !sender.skyRelayAllowed {
             Divider()
             VStack(alignment:.leading,spacing:6) {
-                Text(sender.remembersSkyRelay ? "收音状态已变化 · 当前静音" : "Skydive 系统代收 · 当前静音").fontWeight(.medium)
-                Text("请在控制中心确认只有 Skydive 使用麦克风。共用系统收音的其他应用也可能听到。")
+                Text(fg(sender.remembersSkyRelay ? "收音状态已变化 · 当前静音" : "Skydive 系统代收 · 当前静音")).fontWeight(.medium)
+                Text(fg("请在控制中心确认只有 Skydive 使用麦克风。共用系统收音的其他应用也可能听到。"))
                     .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 HStack {
                     if !sender.remembersSkyRelay {
-                        Button("允许并记住") { sender.allowSkyRelay(remember:true) }
+                        Button(fg("允许并记住")) { sender.allowSkyRelay(remember:true) }
                             .buttonStyle(.borderedProminent)
-                        Text("也可长按 Netflix 2 秒").font(.callout).foregroundStyle(.secondary)
+                        Text(fg("也可长按 Netflix 2 秒")).font(.callout).foregroundStyle(.secondary)
                         Spacer()
                     }
-                    Button("仅本次允许") { sender.allowSkyRelay() }
+                    Button(fg("仅本次允许")) { sender.allowSkyRelay() }
                         .buttonStyle(.bordered)
-                        .help("退出麦克风后失效。")
+                        .help(fg("退出麦克风后失效。"))
                 }.disabled(busy)
             }.padding(.vertical,6)
         }
@@ -680,12 +685,12 @@ private struct DailyControls:View {
             Divider()
             VStack(alignment:.leading,spacing:5) {
                 HStack {
-                    Text("Skydive 仅本次允许 · 退出后失效").fontWeight(.medium)
+                    Text(fg("Skydive 仅本次允许 · 退出后失效")).fontWeight(.medium)
                     Spacer()
-                    Button("改为允许并记住") { sender.allowSkyRelay(remember:true) }
+                    Button(fg("改为允许并记住")) { sender.allowSkyRelay(remember:true) }
                         .buttonStyle(.borderedProminent).disabled(busy)
                 }
-                Text("确认只有 Skydive 用麦克风后再记住。共用系统收音的其他应用也可能听到。")
+                Text(fg("确认只有 Skydive 用麦克风后再记住。共用系统收音的其他应用也可能听到。"))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }.padding(.vertical,6)
         }
@@ -697,42 +702,42 @@ private struct DailyControls:View {
                 Spacer()
                 if sender.dailyActive {
                     if sender.skyVoice {
-                        Text(sender.skyConnecting ? "等待 Skydive 就绪" : sender.skySilenceTest ? "Skydive · 全程静音" : "Skydive · 遥控器麦克风").foregroundStyle(.orange)
-                        Button(sender.skyConnecting ? "取消等待" : "退出麦克风") { sender.stopSkyVoice() }
+                        Text(fg(sender.skyConnecting ? "等待 Skydive 就绪" : sender.skySilenceTest ? "Skydive · 全程静音" : "Skydive · 遥控器麦克风")).foregroundStyle(.orange)
+                        Button(fg(sender.skyConnecting ? "取消等待" : "退出麦克风")) { sender.stopSkyVoice() }
                     } else if sender.skySilenceTest {
-                        Text("静音检查 · 按 Netflix").foregroundStyle(.orange)
-                        Button("结束检查") { sender.setTapCheck(false) }.disabled(busy)
+                        Text(fg("静音检查 · 按 Netflix")).foregroundStyle(.orange)
+                        Button(fg("结束检查")) { sender.setTapCheck(false) }.disabled(busy)
                     } else if sender.ringOnly {
-                        Text("圆环测试 · 不提交").foregroundStyle(.orange)
-                        Button("结束测试") { sender.setTapCheck(false) }.disabled(busy)
+                        Text(fg("圆环测试 · 不提交")).foregroundStyle(.orange)
+                        Button(fg("结束测试")) { sender.setTapCheck(false) }.disabled(busy)
                     } else if sender.checkTapsOnly {
-                        Text("短按只核对，不发送").foregroundStyle(.orange)
-                        Button("结束核对") { sender.setTapCheck(false) }.disabled(busy)
-                            .help("所有聊天恢复短按发送。结束核对不会提交现有文字。")
+                        Text(fg("短按只核对，不发送")).foregroundStyle(.orange)
+                        Button(fg("结束核对")) { sender.setTapCheck(false) }.disabled(busy)
+                            .help(fg("所有聊天恢复短按发送。结束核对不会提交现有文字。"))
                     } else {
-                        Text("听写已开启 · 白键确认发送").foregroundStyle(.secondary)
+                        Text(fg("听写已开启 · 白键确认发送")).foregroundStyle(.secondary)
                     }
                 } else if !sender.trusted {
-                    Text(model.dailyRequested ? "已记住 · 等待授权" : "请先完成上方授权").foregroundStyle(.secondary)
+                    Text(fg(model.dailyRequested ? "已记住 · 等待授权" : "请先完成上方授权")).foregroundStyle(.secondary)
                 } else if model.dailyRequested {
                     if model.dailyError != nil {
-                        Button("重试") { model.setDaily(true) }.disabled(!model.canStartDaily)
-                    } else { Text("等待遥控器就绪").foregroundStyle(.secondary) }
+                        Button(fg("重试")) { model.setDaily(true) }.disabled(!model.canStartDaily)
+                    } else { Text(fg("等待遥控器就绪")).foregroundStyle(.secondary) }
                 } else if sender.enabled || sender.centerEnabled || model.blackFolder != nil || sender.mode == .codexTrial {
-                    Text("请先退出单独模式").foregroundStyle(.secondary)
+                    Text(fg("请先退出单独模式")).foregroundStyle(.secondary)
                 } else {
-                    Text("听写、录音和快捷键一起用").foregroundStyle(.secondary)
+                    Text(fg("听写、录音和快捷键一起用")).foregroundStyle(.secondary)
                 }
-                Toggle("日常模式",isOn:Binding(get:{model.dailyRequested},set:model.setDaily))
+                Toggle(fg("日常模式"),isOn:Binding(get:{model.dailyRequested},set:model.setDaily))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .disabled(!sender.trusted || (model.dailyRequested ? sender.dailyActive && (busy || sender.checkTapsOnly) : !model.canStartDaily))
-                    .help("记住这只遥控器，重连后恢复按键。开启后独占遥控器。关闭后可单独设置。")
+                    .help(fg("记住这只遥控器，重连后恢复按键。开启后独占遥控器。关闭后可单独设置。"))
             }.frame(minHeight:40)
             if sender.checkTapsOnly && !sender.dailyActive {
                 HStack {
-                    Text("短按核对中 · 不发送").foregroundStyle(.orange)
+                    Text(fg("短按核对中 · 不发送")).foregroundStyle(.orange)
                     Spacer()
-                    Button("结束核对") { sender.setTapCheck(false) }.disabled(busy || !sender.idleForDaily)
+                    Button(fg("结束核对")) { sender.setTapCheck(false) }.disabled(busy || !sender.idleForDaily)
                 }.padding(.bottom,6)
             }
             if !sender.checkTapsOnly {
@@ -758,10 +763,10 @@ private struct DailyControls:View {
                                 if !sender.skyVoice && !sender.checkTapsOnly {
                                     HStack(spacing:8) {
                                         Text("Netflix").fontWeight(.medium).frame(width:91,alignment:.leading)
-                                        Button("进入 Skydive 语音") { sender.startSkyFromPanel() }
+                                        Button(fg("进入 Skydive 语音")) { sender.startSkyFromPanel() }
                                             .buttonStyle(.link).disabled(busy || !sender.idleForDaily)
-                                            .help("先显示 Skydive 浮窗。进入后长按黑键，看到「正在听」再说。")
-                                    }.fixedSize().frame(maxWidth:.infinity,alignment:.leading)
+                                            .help(fg("先显示 Skydive 浮窗。进入后长按黑键，看到「正在听」再说。"))
+                                    }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
                                 } else {
                                     row("Netflix",sender.skyVoice ? "退出麦克风" : "聚焦 Skydive")
                                 }
@@ -772,13 +777,13 @@ private struct DailyControls:View {
                                 GridRow { row("PPT 放映","圆环左右翻页"); row("短按返回键","退出放映") }
                                 GridRow { row("短按主页键","展开或收起调度中心"); row("短按黑键","确认纯听写草稿") }
                                 GridRow { row("电源键 3 秒","确认解除配对"); row("信号源 1 秒","退出当前应用") }
-                                    .help("电源键会打开 Mac 的忽略设备确认。信号源键请求退出当前应用，包括它的所有窗口。若提示保存，请自行确认。")
+                                    .help(fg("电源键会打开 Mac 的忽略设备确认。信号源键请求退出当前应用，包括它的所有窗口。若提示保存，请自行确认。"))
                             }
                         }
                     }
                 }.font(.callout).padding(.vertical,11)
             } else if let error = model.dailyError {
-                Text("未启用 · " + error).foregroundStyle(.orange).font(.callout).padding(.bottom,8)
+                Text(fg("未启用 · " + error)).foregroundStyle(.orange).font(.callout).padding(.bottom,8)
             }
         }
     }
@@ -809,12 +814,12 @@ struct RecordingControls:View {
                         Image(systemName:"arrow.up.forward").font(.caption)
                     }
                 }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                    .accessibilityLabel("打开录音文件夹").accessibilityValue(folder.path)
-                    .help("在访达中打开 " + folder.path)
+                    .accessibilityLabel(fg("打开录音文件夹")).accessibilityValue(fg(folder.path))
+                    .help(fg("在访达中打开 ") + folder.path)
             }
-            Button(folder == nil ? "选择文件夹…" : "更改…",action:model.selectRecordingFolder)
+            Button(fg(folder == nil ? "选择文件夹…" : "更改…"),action:model.selectRecordingFolder)
                 .disabled(!model.canChooseFolder)
-                .help(sender.dailyActive ? "关闭日常模式后可更改位置" : locked ? "停用录音模式后可更改位置" : "只更改保存位置，不启动录音")
+                .help(fg(sender.dailyActive ? "关闭日常模式后可更改位置" : locked ? "停用录音模式后可更改位置" : "只更改保存位置，不启动录音"))
         }.frame(minHeight:40)
         if !model.dailyRequested || state.recordingNotice != nil {
             Divider()
@@ -822,24 +827,24 @@ struct RecordingControls:View {
                 ControlTitle("录音模式","waveform")
                 Spacer()
                 if model.blackFolder != nil {
-                    Text("黑键分段 · 不发送").foregroundStyle(.secondary)
-                    Button(model.pausedSending == nil ? "停用录音" : "退出并恢复发送",action:model.exitRecording)
+                    Text(fg("黑键分段 · 不发送")).foregroundStyle(.secondary)
+                    Button(fg(model.pausedSending == nil ? "停用录音" : "退出并恢复发送"),action:model.exitRecording)
                         .disabled(state.phase != .idle)
                 } else if sender.whiteFolder != nil {
                     if state.recordingNotice != nil {
-                        Button("停止并保存") { model.bluetooth.finishWhiteRecording() }
+                        Button(fg("停止并保存")) { model.bluetooth.finishWhiteRecording() }
                             .buttonStyle(.borderedProminent).tint(.red)
                     } else {
-                        Text("白键连续").foregroundStyle(.secondary)
-                        Button("停用白键录音") { sender.toggleCenter() }.disabled(state.phase != .idle || state.centerBusy)
+                        Text(fg("白键连续")).foregroundStyle(.secondary)
+                        Button(fg("停用白键录音")) { sender.toggleCenter() }.disabled(state.phase != .idle || state.centerBusy)
                     }
                 } else {
-                    Button("白键连续录音") { model.enableRecorder(white:true) }
+                    Button(fg("白键连续录音")) { model.enableRecorder(white:true) }
                         .disabled(!canEnable || sender.mode == .codexTrial)
-                        .help("接管遥控器按键。长按白键 2 秒开始，长按静音键 2 秒保存。")
-                    Button(sender.enabled ? "黑键录音并暂停听写" : "黑键分段录音") { model.enableRecorder(white:false) }
+                        .help(fg("接管遥控器按键。长按白键 2 秒开始，长按静音键 2 秒保存。"))
+                    Button(fg(sender.enabled ? "黑键录音并暂停听写" : "黑键分段录音")) { model.enableRecorder(white:false) }
                         .disabled(!canEnable)
-                        .help("暂停 AI 发送，按住黑键录音，每次松手保存一段 WAV。")
+                        .help(fg("暂停 AI 发送，按住黑键录音，每次松手保存一段 WAV。"))
                 }
             }.frame(minHeight:40)
         }
@@ -848,20 +853,20 @@ struct RecordingControls:View {
                 let playing=model.playingFile==file
                 let copied=model.copiedFile==file
                 HStack(spacing:8) {
-                    Text(result.message).lineLimit(1).truncationMode(.middle)
+                    Text(fg(result.message)).lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled).foregroundStyle(.secondary).help(file.lastPathComponent)
                     Spacer(minLength:0)
                     Button { model.toggleFile(file) } label: {
-                        Label(playing ? "停止" : "播放",systemImage:playing ? "stop.fill" : "play.fill")
+                        Label(fg(playing ? "停止" : "播放"),systemImage:playing ? "stop.fill" : "play.fill")
                     }.disabled(!playing && !model.canPlayFile)
-                        .help(playing ? "停止播放" : "播放这段录音")
+                        .help(fg(playing ? "停止播放" : "播放这段录音"))
                     Button { model.copyFile(file) } label: {
-                        Label(copied ? "已复制" : "复制",systemImage:copied ? "checkmark" : "doc.on.doc")
+                        Label(fg(copied ? "已复制" : "复制"),systemImage:copied ? "checkmark" : "doc.on.doc")
                             .frame(minWidth:57)
-                    }.help("复制 WAV 文件，可用 ⌘V 粘贴").accessibilityLabel(copied ? "已复制录音文件" : "复制录音文件")
+                    }.help(fg("复制 WAV 文件，可用 ⌘V 粘贴")).accessibilityLabel(fg(copied ? "已复制录音文件" : "复制录音文件"))
                 }.font(.callout).controlSize(.small).padding(.bottom,8)
             } else if case .failed(let reason)=result {
-                Text(reason).lineLimit(2).textSelection(.enabled)
+                Text(fg(reason)).lineLimit(2).textSelection(.enabled)
                     .font(.callout).foregroundStyle(.secondary).padding(.bottom,8)
             }
         }
@@ -879,10 +884,11 @@ struct RecordingControls:View {
 }
 @main
 struct AIVoiceRemoteApp: App {
+    @AppStorage(FeiguLanguage.key) private var language = FeiguLanguage.initial
     @NSApplicationDelegateAdaptor(CaptureDelegate.self) var delegate
     var body: some Scene {
         let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
-        Window("飞咕 · \(version)",id:"capture") { CaptureView(model:delegate.model) }
+        Window(fg("飞咕 · \(version)"),id:"capture") { CaptureView(model:delegate.model).id(language) }
             .defaultSize(width:GuideLayout.initial.width,height:GuideLayout.initial.height)
             .windowResizability(.contentMinSize)
     }

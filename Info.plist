@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>CFBundleName</key><string>飞咕</string>
 <key>CFBundleDisplayName</key><string>飞咕</string>
 <key>CFBundleExecutable</key><string>AIVoiceRemote</string>
 <key>CFBundleIdentifier</key><string>local.aivoiceremote.capture</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
-<key>CFBundleVersion</key><string>63</string>
-<key>CFBundleShortVersionString</key><string>0.3.57</string>
+<key>CFBundleVersion</key><string>64</string>
+<key>CFBundleShortVersionString</key><string>0.3.58</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>仅连接 Chromecast 遥控器，用于收音、试听和可选的本机听写。开启松开发送后，识别文字会提交给前台对话。</string>

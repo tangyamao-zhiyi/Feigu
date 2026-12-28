@@ -76,11 +76,11 @@ struct ConnectionGuide:View {
                 else { Text(String(number)).font(.system(size:13,weight:.bold,design:.rounded)).foregroundStyle(Color.accentColor) }
             }.frame(width:27,height:27)
             VStack(alignment:.leading,spacing:3) {
-                Text(name).font(.headline)
-                Text(hint).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Text(fg(name)).font(.headline)
+                Text(fg(hint)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
             Spacer(minLength:2)
-            if let action { Button(action,action:perform).disabled(disabled).controlSize(.regular) }
+            if let action { Button(fg(action),action:perform).disabled(disabled).controlSize(.regular) }
         }.padding(.vertical,9)
     }
     var body:some View {
@@ -92,10 +92,10 @@ struct ConnectionGuide:View {
             } label:{
                 HStack(spacing:8) {
                     Image(systemName:verified ? "checkmark.circle.fill" : "slider.horizontal.3").foregroundStyle(verified ? Color.teal : .accentColor)
-                    Text(verified ? "设备和权限已就绪" : "连接与授权").font(.headline)
-                    if verified && !expanded { Text(state.hardware).font(.callout).foregroundStyle(.secondary) }
+                    Text(fg(verified ? "设备和权限已就绪" : "连接与授权")).font(.headline)
+                    if verified && !expanded { Text(fg(state.hardware)).font(.callout).foregroundStyle(.secondary) }
                     Spacer()
-                    Text(verified ? (expanded ? "收起" : "查看") : "重新检测").font(.callout).foregroundStyle(Color.accentColor)
+                    Text(fg(verified ? (expanded ? "收起" : "查看") : "重新检测")).font(.callout).foregroundStyle(Color.accentColor)
                     Image(systemName:verified ? (expanded ? "chevron.up" : "chevron.down") : "arrow.clockwise").font(.caption)
                 }.contentShape(Rectangle()).padding(.vertical,12)
             }.buttonStyle(.plain)
@@ -114,9 +114,9 @@ struct ConnectionGuide:View {
                     else { askedAX = true; sender.requestPermission(); model.refreshAuthorization() }
                 }
                 if askedAX && !sender.trusted {
-                    Text("已开启仍未生效时，请只移除旧版飞咕，再用下方路径添加当前版本。")
+                    Text(fg("已开启仍未生效时，请只移除旧版飞咕，再用下方路径添加当前版本。"))
                         .font(.callout).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true).padding(.bottom,6)
-                    Button("在访达中显示当前版本") {
+                    Button(fg("在访达中显示当前版本")) {
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                     }.buttonStyle(.link).padding(.bottom,10)
                 }
@@ -218,15 +218,15 @@ struct RemoteGuide:View {
     private func panel(growth:CGFloat) -> some View {
         VStack(spacing:10) {
             HStack {
-                Text(playback.live ? "当前按键" : "按键图解")
+                Text(fg(playback.live ? "当前按键" : "按键图解"))
                     .font(.system(size:14 + 2*growth,weight:.semibold))
                 Spacer()
                 Button { playback.toggle() } label:{
                     Image(systemName:playback.playing ? "pause.circle" : "play.circle").font(.title3)
                         .frame(width:28,height:28).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
-                    .accessibilityLabel(playback.playing ? "暂停演示" : "播放按键演示")
-                    .help(playback.playing ? "暂停演示" : "每 \(GuidePlayback.interval.components.seconds) 秒切换一个按键")
+                    .accessibilityLabel(fg(playback.playing ? "暂停演示" : "播放按键演示"))
+                    .help(fg(playback.playing ? "暂停演示" : "每 \(GuidePlayback.interval.components.seconds) 秒切换一个按键"))
             }
             GeometryReader { space in
                 let scale = GuideLayout.scale(in:space.size)
@@ -239,27 +239,27 @@ struct RemoteGuide:View {
                 }
             }
             VStack(alignment:.leading,spacing:6) {
-                Text(checking && key == .white ? "白色中键 · 仅核对" :
-                     sender.skyVoice && key == .black ? "黑键 · 实时语音" : key.title)
+                Text(fg(checking && key == .white ? "白色中键 · 仅核对" :
+                     sender.skyVoice && key == .black ? "黑键 · 实时语音" : key.title))
                     .font(.system(size:16 + 2*growth,weight:.semibold))
                 // Reserve the longest lesson's height so the controls stay still during autoplay.
                 ZStack(alignment:.topLeading) {
                     ForEach(buttons,id:\.rawValue) { button in
-                        Text(detail(button)).fixedSize(horizontal:false,vertical:true)
+                        Text(fg(detail(button))).fixedSize(horizontal:false,vertical:true)
                             .opacity(button == key ? 1 : 0)
                             .accessibilityHidden(button != key)
                     }
                 }.font(.system(size:13 + 2*growth)).foregroundStyle(.secondary).lineSpacing(3)
             }.frame(maxWidth:.infinity,minHeight:88 - 10*growth,alignment:.topLeading)
             HStack(spacing:6) {
-                Button { playback.move(-1) } label:{ Image(systemName:"chevron.left").frame(width:22,height:22) }.accessibilityLabel("上一个按键")
+                Button { playback.move(-1) } label:{ Image(systemName:"chevron.left").frame(width:22,height:22) }.accessibilityLabel(fg("上一个按键"))
                 Spacer()
                 ForEach(buttons,id:\.rawValue) { button in
                     Capsule().fill(button == key ? Color.accentColor : .secondary.opacity(0.23))
                         .frame(width:button == key ? 15 : 5,height:5)
                 }
                 Spacer()
-                Button { playback.move(1) } label:{ Image(systemName:"chevron.right").frame(width:22,height:22) }.accessibilityLabel("下一个按键")
+                Button { playback.move(1) } label:{ Image(systemName:"chevron.right").frame(width:22,height:22) }.accessibilityLabel(fg("下一个按键"))
             }.buttonStyle(.plain).font(.callout)
         }.padding(16)
         .background(LinearGradient(colors:[Color.blue.opacity(0.10),Color.teal.opacity(0.055)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:18))
@@ -327,7 +327,7 @@ private struct RemoteFace:View {
                 }
             }.font(.system(size:14*scale,weight:.semibold)).foregroundStyle(Color(white:0.14))
                 .frame(width:diameter,height:diameter).contentShape(Circle())
-        }.buttonStyle(.plain).accessibilityLabel(key.title).help(detail(key)).position(x:x*scale,y:y*scale)
+        }.buttonStyle(.plain).accessibilityLabel(fg(key.title)).help(fg(detail(key))).position(x:x*scale,y:y*scale)
     }
     var body:some View {
         ZStack {

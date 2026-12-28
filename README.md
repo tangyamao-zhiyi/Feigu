@@ -1,10 +1,12 @@
 ![智医AI · 飞咕 Feigu，用遥控器和 Mac 说话](docs/feigu.png)
 
+<p align="center"><a href="https://tangyamao-zhiyi.github.io/Feigu/">飞咕官网</a>　·　<a href="README.en.md">English guide</a>　·　<a href="https://tangyamao-zhiyi.github.io/Feigu/en/">English website</a></p>
+
 <h1 align="center">飞咕 Feigu｜谷歌遥控器 Mac 语音输入工具</h1>
 <p align="center">Google Chromecast Voice Remote for macOS　·　实测型号 <strong>G9N9N</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.57"><strong>下载 v0.3.57</strong></a>　　·　　<a href="docs/feigu-guide.png">高清按键图</a>　　·　　<a href="docs/usage.md">使用说明</a>　　·　　<a href="#从源码构建">从源码构建</a>
+  <a href="https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.58"><strong>下载 v0.3.58</strong></a>　　·　　<a href="docs/feigu-guide.png">高清按键图</a>　　·　　<a href="docs/usage.md">使用说明</a>　　·　　<a href="#从源码构建">从源码构建</a>
 </p>
 
 用谷歌 Chromecast 蓝牙遥控器在 Mac 上进行语音输入、录音和 PPT 翻页。按住黑键说话，松开后文字就插在光标处。说错了，轻按返回键撤销这一段。确认无误后，短按白色中键发送。
@@ -24,10 +26,12 @@
 
 ## 开始使用
 
+窗口顶部可切换 **中文 / English**，会记住你的选择。切换界面语言后，听写仍使用本机中文模型。
+
 需要 **Apple 芯片 Mac**。收音和录音需要 macOS 13 或更新版本，日常模式和中文听写需要 macOS 26 或更新版本及本机中文语音模型。
 
 > [!IMPORTANT]
-> [完整安装包](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.57/Feigu-0.3.57-macOS-arm64.pkg) 为开发构建，**没有 Developer ID 安装包签名，未经 Apple 公证**。包含系统级音频插件，需管理员确认。请先核对[下载页的 SHA-256](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.57)。若系统拦截，请停止安装，保留安全保护。
+> [完整安装包](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.58/Feigu-0.3.58-macOS-arm64.pkg) 为开发构建，**没有 Developer ID 安装包签名，未经 Apple 公证**。包含系统级音频插件，需管理员确认。请先核对[下载页的 SHA-256](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.58)。若系统拦截，请停止安装，保留安全保护。
 
 1. 在「系统设置 → 蓝牙」中配对遥控器，从「应用程序」打开飞咕。
 2. 按窗口提示核对型号、允许蓝牙和辅助功能，选择录音目录。
@@ -64,14 +68,14 @@ cd Feigu
 bash build.sh
 ```
 
-主程序位于 `Build/0.3.57/飞咕.app`。普通听写、录音和翻页可独立使用。开发时按需运行以下命令。
+主程序位于 `Build/0.3.58/飞咕.app`。普通听写、录音和翻页可独立使用。开发时按需运行以下命令。
 
 ```bash
 bash test.sh       # 离线检查，使用模拟窗口和合成音频
 bash package.sh    # 将主程序和可选的实时语音插件打包到 output/
 ```
 
-v0.3.57 已通过 1090 项离线检查和 4 项安装包检查。打包脚本不会自动安装或公证。
+v0.3.58 已通过 1090 项原有离线检查、26 项双语界面检查和 4 项安装包检查。打包脚本不会自动安装或公证。
 
 ---
 

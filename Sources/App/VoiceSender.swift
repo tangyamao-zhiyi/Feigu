@@ -14,7 +14,7 @@ private final class VoiceIndicator {
         let content = HStack(spacing:9) {
             Image(systemName:recording ? "record.circle.fill" : temporary ? "info.circle" : "waveform")
                 .foregroundStyle(recording ? Color.red : Color.teal)
-            Text(label).font(.system(size:14,weight:.medium)).lineLimit(2)
+            Text(fg(label)).font(.system(size:14,weight:.medium)).lineLimit(2)
         }.padding(.horizontal,14).frame(width:380,height:46)
             .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
         panel.contentView = NSHostingView(rootView:content)
@@ -2117,45 +2117,45 @@ struct SendControls:View {
             ControlTitle("语音听写","paperplane")
             Spacer()
             if sender.trusted {
-                Picker("听写模式",selection:Binding(get:{sender.mode},set:sender.setMode)) {
-                    Text("松开发送").tag(VoiceSender.Mode.normal)
-                    Text("短按确认").tag(VoiceSender.Mode.draftOnly)
-                    Text("仅测 Codex").tag(VoiceSender.Mode.codexTrial)
+                Picker(fg("听写模式"),selection:Binding(get:{sender.mode},set:sender.setMode)) {
+                    Text(fg("松开发送")).tag(VoiceSender.Mode.normal)
+                    Text(fg("短按确认")).tag(VoiceSender.Mode.draftOnly)
+                    Text(fg("仅测 Codex")).tag(VoiceSender.Mode.codexTrial)
                 }.pickerStyle(.menu).labelsHidden().fixedSize()
                     .disabled(sender.testing || sender.checkingCenter || sender.shortcutsOnly || busy)
-                    .help("松开发送仅适用于空框。短按确认模式先填入草稿，短按黑键再提交。")
-                Toggle(modeTitle,isOn:Binding(get:{sender.enabled},set:sender.setEnabled))
+                    .help(fg("松开发送仅适用于空框。短按确认模式先填入草稿，短按黑键再提交。"))
+                Toggle(fg(modeTitle),isOn:Binding(get:{sender.enabled},set:sender.setEnabled))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .disabled(sender.checkingCenter || sender.shortcutsOnly || sender.testing || (busy && (!sender.enabled || sender.whiteFolder != nil)))
             } else {
-                Button("授权辅助功能…") { sender.requestPermission() }.disabled(sender.checkingCenter)
+                Button(fg("授权辅助功能…")) { sender.requestPermission() }.disabled(sender.checkingCenter)
             }
         }.frame(minHeight:40)
         if sender.enabled && sender.mode == .normal {
             HStack(spacing:12) {
-                Text("直接发送")
-                Toggle("Skydive",isOn:Binding(get:{sender.sendToSky},set:sender.setSkySending))
-                Toggle("Codex",isOn:Binding(get:{sender.sendToCodex},set:sender.setCodexSending))
+                Text(fg("直接发送"))
+                Toggle(fg("Skydive"),isOn:Binding(get:{sender.sendToSky},set:sender.setSkySending))
+                Toggle(fg("Codex"),isOn:Binding(get:{sender.sendToCodex},set:sender.setCodexSending))
                 Spacer()
-                Text("有草稿时只追加").foregroundStyle(.secondary)
+                Text(fg("有草稿时只追加")).foregroundStyle(.secondary)
             }.toggleStyle(.checkbox).font(.callout).disabled(sender.testing).padding(.bottom,9)
         }
         if sender.checkingCenter {
             Divider()
             HStack {
-                Text("只测按键，不最小化窗口").foregroundStyle(.secondary)
+                Text(fg("只测按键，不最小化窗口")).foregroundStyle(.secondary)
                 Spacer()
-                Button("结束按键测试") { sender.toggleCenter() }
+                Button(fg("结束按键测试")) { sender.toggleCenter() }
             }.frame(minHeight:40)
         } else if sender.mode != .codexTrial && !sender.shortcutsOnly {
             Divider()
             HStack {
                 ControlTitle("返回键长按 1 秒最小化","arrow.left")
                 Spacer()
-                Toggle("返回键长按 1 秒最小化当前窗口",isOn:Binding(get:{sender.backMinimizeEnabled},set:sender.setBackMinimize))
+                Toggle(fg("返回键长按 1 秒最小化当前窗口"),isOn:Binding(get:{sender.backMinimizeEnabled},set:sender.setBackMinimize))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .disabled(!sender.backMinimizeEnabled && (!ready || busy || preview || sender.testing))
-                    .help("独占遥控器，其他普通键暂停。按满 1 秒再松开，只最小化当前窗口。")
+                    .help(fg("独占遥控器，其他普通键暂停。按满 1 秒再松开，只最小化当前窗口。"))
             }.frame(minHeight:40)
         }
         if sender.trusted && !sender.checkingCenter && sender.mode != .codexTrial && sender.whiteFolder == nil &&
@@ -2166,16 +2166,16 @@ struct SendControls:View {
                 Spacer()
                 if sender.enabled || sender.shortcutsOnly {
                     if sender.centerEnabled {
-                        Text("Netflix 聚焦 Skydive · YouTube 切换 AI").font(.callout).foregroundStyle(.secondary)
+                        Text(fg("Netflix 聚焦 Skydive · YouTube 切换 AI")).font(.callout).foregroundStyle(.secondary)
                     }
-                    Button(sender.shortcutsOnly ? "停用快捷键" : sender.centerEnabled ? "停用中键" : "启用白色中键") {
+                    Button(fg(sender.shortcutsOnly ? "停用快捷键" : sender.centerEnabled ? "停用中键" : "启用白色中键")) {
                         sender.toggleCenter()
                     }.disabled(!canToggleCenter)
-                     .help(sender.shortcutsOnly ? "停用应用切换并释放遥控器。" : "启用后短按白键可确认纯语音草稿，长按 3 秒启动 Skydive。")
+                     .help(fg(sender.shortcutsOnly ? "停用应用切换并释放遥控器。" : "启用后短按白键可确认纯语音草稿，长按 3 秒启动 Skydive。"))
                 } else {
-                    Button("仅启用切换") { sender.startShortcutsOnly() }
+                    Button(fg("仅启用切换")) { sender.startShortcutsOnly() }
                         .disabled(!ready || busy || preview || sender.testing)
-                        .help("Netflix 聚焦 Skydive，YouTube 切换 AI，其他普通键暂停。")
+                        .help(fg("Netflix 聚焦 Skydive，YouTube 切换 AI，其他普通键暂停。"))
                 }
             }.frame(minHeight:40)
         }
@@ -2191,29 +2191,29 @@ struct SenderTests:View {
         VStack(alignment:.leading,spacing:7) {
             HStack {
                 if sender.trusted {
-                    Button(sender.testing ? "检查中…" : "检查输入框") { sender.testEditor() }
+                    Button(fg(sender.testing ? "检查中…" : "检查输入框")) { sender.testEditor() }
                         .disabled(sender.testing || sender.checkingCenter || sender.shortcutsOnly || sender.mode == .codexTrial)
-                        .help("点击后在 5 秒内切到聊天页，只检查能否识别输入框。")
+                        .help(fg("点击后在 5 秒内切到聊天页，只检查能否识别输入框。"))
                     Menu("试填不发送") {
                         ForEach(SampleTarget.allCases,id:\.self) { sample in
-                            Button(sample.rawValue) { sender.testEditor(sample:sample) }
+                            Button(fg(sample.rawValue)) { sender.testEditor(sample:sample) }
                         }
                     }.fixedSize().disabled(sender.testing || sender.checkingCenter || sender.shortcutsOnly || sender.mode == .codexTrial)
-                        .help("只在所选目标试填「遥控器测试」，不会发送。")
+                        .help(fg("只在所选目标试填「遥控器测试」，不会发送。"))
                 }
                 if !sender.checkingCenter {
-                    Button("测试按键（不发送）") { sender.toggleCenter() }
+                    Button(fg("测试按键（不发送）")) { sender.toggleCenter() }
                         .disabled(sender.enabled || sender.mode == .codexTrial || sender.centerEnabled ||
                                   !ready || busy || preview || sender.testing)
-                        .help("先关闭听写、试听和白键。仅在前台测试，进入测试会关闭返回键最小化功能。")
+                        .help(fg("先关闭听写、试听和白键。仅在前台测试，进入测试会关闭返回键最小化功能。"))
                 }
             }
-            Text(sender.label)
+            Text(fg(sender.label))
             if !sender.testResults.isEmpty && !sender.enabled {
-                Text(sender.testResults.joined(separator:"　")).textSelection(.enabled)
+                Text(fg(sender.testResults.joined(separator:"　"))).textSelection(.enabled)
             }
             if sender.centerEnabled && !sender.checkingCenter && !sender.netflixStatus.isEmpty {
-                Text(sender.netflixStatus)
+                Text(fg(sender.netflixStatus))
             }
         }
     }
