@@ -1,7 +1,7 @@
 ![智医AI · 飞咕 Feigu，用遥控器和 Mac 说话](docs/feigu.png)
 
-<h1 align="center">飞咕 Feigu｜谷歌遥控器 Mac 语音助手</h1>
-<p align="center">Google Chromecast Voice Remote for macOS · A0 实测</p>
+<h1 align="center">飞咕 Feigu｜谷歌遥控器 Mac 语音输入工具</h1>
+<p align="center">Google Chromecast Voice Remote for macOS　·　实测型号 <strong>G9N9N</strong></p>
 
 <p align="center">
   <a href="https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.57"><strong>下载 v0.3.57</strong></a>　　·　　<a href="docs/feigu-guide.png">高清按键图</a>　　·　　<a href="docs/usage.md">使用说明</a>　　·　　<a href="#从源码构建">从源码构建</a>
@@ -16,9 +16,15 @@
 | 控制 PowerPoint 或 Codex 全屏放映 | 圆环左右翻页，短按返回键退出放映。 |
 | 和 Skydive 连续对话 | 短按 Netflix，按住黑键，等「正在听」再说。松手等回复，下一句再按住。 |
 
+## 遥控器怎么选
+
+飞咕实测 **Google Chromecast Voice Remote（G9N9N）**。淘宝搜 `谷歌 G9N9N 蓝牙语音遥控器`，下单前请卖家确认机身型号和蓝牙收音功能。只需遥控器，无需电视棒。
+
+[在淘宝搜索 G9N9N](https://s.taobao.com/search?q=%E8%B0%B7%E6%AD%8C%20G9N9N%20%E8%93%9D%E7%89%99%E8%AF%AD%E9%9F%B3%E9%81%A5%E6%8E%A7%E5%99%A8)　·　[更多搜索词、卖家询问模板和到手测试](docs/g9n9n.md)
+
 ## 开始使用
 
-使用 **Apple 芯片 Mac** 和 Chromecast Voice Remote。已验证 A0、固件 26.2、HID 0x0110。收音和录音需要 macOS 13 或更新版本，日常模式和中文听写需要 macOS 26 或更新版本及本机中文语音模型。
+需要 **Apple 芯片 Mac**。收音和录音需要 macOS 13 或更新版本，日常模式和中文听写需要 macOS 26 或更新版本及本机中文语音模型。
 
 > [!IMPORTANT]
 > [完整安装包](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.57/Feigu-0.3.57-macOS-arm64.pkg) 为开发构建，**没有 Developer ID 安装包签名，未经 Apple 公证**。包含系统级音频插件，需管理员确认。请先核对[下载页的 SHA-256](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.57)。若系统拦截，请停止安装，保留安全保护。

@@ -1,6 +1,8 @@
 # 飞咕 Feigu 使用说明｜谷歌遥控器 Mac 语音输入
 
-Google Chromecast Voice Remote · 已验证 A0，固件 26.2，HID 0x0110。
+实测遥控器为 **Google Chromecast Voice Remote（G9N9N）**。[查看淘宝搜索词和选购指南](g9n9n.md)
+
+连接后，点「设备和权限」旁的「查看」。实测样机显示 **A0 · 固件 26.2 · HID 0x0110**。A0 是蓝牙上报值，购买时认机身型号 G9N9N。
 
 [返回项目首页](../README.md) · [保存按键图](feigu-guide.png) · [Skydive 麦克风插件](../Driver/安装与恢复.md)
 
