@@ -1,4 +1,6 @@
-# 飞咕使用说明
+# 飞咕 Feigu 使用说明｜谷歌遥控器 Mac 语音输入
+
+Google Chromecast Voice Remote · 已验证 A0，固件 26.2，HID 0x0110。
 
 [返回项目首页](../README.md) · [保存按键图](feigu-guide.png) · [Skydive 麦克风插件](../Driver/安装与恢复.md)
 

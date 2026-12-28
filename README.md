@@ -1,10 +1,13 @@
 ![智医AI · 飞咕 Feigu，用遥控器和 Mac 说话](docs/feigu.png)
 
+<h1 align="center">飞咕 Feigu｜谷歌遥控器 Mac 语音助手</h1>
+<p align="center">Google Chromecast Voice Remote for macOS · A0 实测</p>
+
 <p align="center">
   <a href="https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.57"><strong>下载 v0.3.57</strong></a>　　·　　<a href="docs/feigu-guide.png">高清按键图</a>　　·　　<a href="docs/usage.md">使用说明</a>　　·　　<a href="#从源码构建">从源码构建</a>
 </p>
 
-**飞咕 Feigu** 让 Chromecast 语音遥控器在 Mac 上听写、录音、翻页。按住黑键说话，松开就能在光标处看到文字。说错了，轻按返回键撤掉这一段。看准了，再短按白色中键发送。
+用谷歌 Chromecast 蓝牙遥控器在 Mac 上进行语音输入、录音和 PPT 翻页。按住黑键说话，松开后文字就插在光标处。说错了，轻按返回键撤销这一段。确认无误后，短按白色中键发送。
 
 | 想做什么 | 怎么按 |
 | --- | --- |
