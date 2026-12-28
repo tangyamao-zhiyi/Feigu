@@ -1,0 +1,889 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    let bluetooth:BluetoothManager
+    lazy var sender = VoiceSender(bluetooth:bluetooth)
+    @Published var state = CaptureStatus()
+    @Published var showDetails = false
+    @Published var showTranscript = false
+    @Published private(set) var autoConnect = false
+    @Published var playing = false
+    @Published private(set) var playingFile:URL?
+    @Published private(set) var copiedFile:URL?
+    private var clearCopy:DispatchWorkItem?
+    @Published var feedback = ""
+    @Published var effect: ListeningMode = .gentle
+    @Published var preparing = false
+    private let location:RecordingLocation
+    @Published private(set) var rememberedDaily:UUID?
+    @Published private(set) var dailyError:String?
+    private var dailyAttempts = 0
+    private var nextAttempt = 0.0
+    @Published private(set) var saveFolder:URL?
+    @Published private(set) var blackFolder:URL?
+    private(set) var pausedSending:(sky:Bool,codex:Bool)?
+    private let playbackQueue = DispatchQueue(label:"local.aivoice.playback",qos:.userInitiated)
+    private var player: AVAudioPlayer?
+    private var playbackToken = 0
+    init(bluetooth:BluetoothManager = BluetoothManager(), location:RecordingLocation = RecordingLocation()) {
+        self.bluetooth = bluetooth
+        self.location = location
+        super.init()
+        saveFolder = location.folder
+        autoConnect = bluetooth.launch.enabled
+        if #available(macOS 26.0,*), let known = bluetooth.launch.target {
+            bluetooth.launch.adoptDailyDefault(known)
+        }
+        rememberedDaily = bluetooth.launch.dailyRemote
+        bluetooth.update = { [weak self] newState in
+            guard let self else { return }
+            if newState.phase != .idle || newState.savingAudio || newState.centerBusy ||
+                (self.state.ready && !newState.ready) ||
+                (self.playingFile != nil && self.playingFile != newState.recordingResult?.file) {
+                if self.playing || self.preparing || self.playingFile != nil { self.stopPlayback() }
+            }
+            if self.state.recordingNotice != newState.recordingNotice {
+                self.sender.showRecordingNotice(newState.recordingNotice)
+            }
+            if self.state.readyRemote != newState.readyRemote { self.resetDailyAttempts() }
+            self.state = newState
+            if !newState.ready && self.blackFolder != nil {
+                self.blackFolder = nil
+                self.pausedSending = nil
+            }
+            if #available(macOS 26.0,*) { self.restoreDailyIfReady() }
+        }
+    }
+    var dailyRequested:Bool {
+        guard let rememberedDaily else { return false }
+        return state.readyRemote == nil || state.readyRemote == rememberedDaily
+    }
+    var canStartDaily:Bool {
+        state.readyRemote != nil && state.ready && state.phase == .idle && !state.centerBusy &&
+        !state.localMode && blackFolder == nil && state.preview == .off && sender.idleForDaily
+    }
+    private func resetDailyAttempts() {
+        dailyAttempts = 0
+        nextAttempt = 0
+        dailyError = nil
+    }
+    func setDaily(_ value:Bool) {
+        if !value {
+            guard !sender.dailyActive || (state.phase == .idle && !state.centerBusy) else { return }
+            sender.stopDaily()
+            sender.forgetSkyRelay()
+            bluetooth.launch.rememberDaily(nil)
+            rememberedDaily = nil
+            resetDailyAttempts()
+            return
+        }
+        guard let id = state.readyRemote, canStartDaily else { return }
+        resetDailyAttempts()
+        guard activateDaily(for:id) else { return }
+        bluetooth.launch.rememberDaily(id)
+        rememberedDaily = id
+    }
+    private func activateDaily(for id:UUID) -> Bool {
+        guard let folder = saveFolder else {
+            dailyError = "请先选择录音保存位置"
+            return false
+        }
+        dailyError = sender.startDaily(remote:id,folder:folder)
+        if dailyError == nil { feedback = "" }
+        return dailyError == nil
+    }
+    // HID enumeration can trail the BLE handshake. Never arm a different
+    // device or silently substitute another folder when reconnecting.
+    private func restoreDailyIfReady() {
+        if let id = state.readyRemote, state.ready, bluetooth.launch.needsDailyDefault {
+            bluetooth.launch.adoptDailyDefault(id)
+            rememberedDaily = bluetooth.launch.dailyRemote
+        }
+        guard let id = state.readyRemote, id == rememberedDaily, !sender.dailyActive,
+              dailyAttempts < 5, uptime() >= nextAttempt, canStartDaily else { return }
+        dailyAttempts += 1
+        nextAttempt = uptime() + 1
+        if activateDaily(for:id) { resetDailyAttempts() }
+        else if !sender.trusted || saveFolder.map(RecordingLocation.canSave(to:)) != true {
+            dailyAttempts = 5
+        }
+    }
+    func refreshAuthorization() {
+        sender.refreshPermission()
+        guard dailyRequested, !sender.dailyActive, sender.trusted else { return }
+        resetDailyAttempts()
+        restoreDailyIfReady()
+    }
+    var canChooseFolder:Bool {
+        blackFolder == nil && sender.whiteFolder == nil && !state.localMode &&
+        !sender.testing && !sender.checkingCenter && !state.centerBusy && state.phase == .idle
+    }
+    func selectRecordingFolder() {
+        guard canChooseFolder else { return }
+        let panel = NSOpenPanel()
+        panel.title = "录音保存位置"
+        panel.message = "选择保存 WAV 录音的文件夹"
+        panel.prompt = "选择文件夹"
+        panel.directoryURL = saveFolder ?? FileManager.default.urls(for:.musicDirectory,in:.userDomainMask).first
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url, canChooseFolder else { return }
+        guard location.select(url) else { feedback = "该文件夹不可写，请更换保存位置。"; return }
+        if playingFile != nil { stopPlayback() }
+        saveFolder = url
+        resetDailyAttempts()
+        feedback = ""
+    }
+    func openRecordings() {
+        guard let folder = saveFolder, RecordingLocation.isDirectory(folder), NSWorkspace.shared.open(folder) else {
+            feedback = "无法打开文件夹，请检查录音保存位置。"
+            return
+        }
+        feedback = ""
+    }
+    func enableRecorder(white:Bool) {
+        guard canChooseFolder, !sender.centerEnabled, state.preview == .off, state.ready else { return }
+        guard let url = saveFolder, RecordingLocation.canSave(to:url) else {
+            feedback = "录音保存位置不可用，请重新选择。"
+            return
+        }
+        if white { feedback = ""; sender.whiteRecording(url); return }
+        if sender.enabled {
+            pausedSending = (sender.sendToSky,sender.sendToCodex)
+            sender.setEnabled(false)
+        }
+        guard bluetooth.enterRecorder(folder:url) else {
+            resumeSending()
+            feedback = "请等遥控器空闲后再进入录音模式。"
+            return
+        }
+        feedback = ""
+        blackFolder = url
+    }
+    func exitRecording() {
+        bluetooth.leaveRecorder()
+        blackFolder = nil
+        resumeSending()
+    }
+    private func resumeSending() {
+        guard let old = pausedSending else { return }
+        pausedSending = nil
+        guard state.ready else { return }
+        sender.setEnabled(true)
+        sender.setSkySending(old.sky)
+        sender.setCodexSending(old.codex)
+    }
+    func setAutoConnect(_ value:Bool) {
+        autoConnect = value
+        bluetooth.setAutoConnect(value)
+        feedback = ""
+    }
+    func restoreConnection() {
+        guard let id = bluetooth.launch.target else { return }
+        guard bluetooth.canRestore else {
+            feedback = "请点击「连接遥控器」并确认系统蓝牙权限。"
+            return
+        }
+        connect(restoring:id)
+    }
+    func connection() {
+        feedback = ""
+        stopPlayback()
+        if state.running {
+            bluetooth.stop()
+            autoConnect = false
+            feedback = "已断开。若要恢复启动时自动连接，请重新勾选。"
+            return
+        }
+        connect(restoring:nil)
+    }
+    private func connect(restoring idToRestore:UUID?) {
+        if let id = Bundle.main.bundleIdentifier,
+           NSRunningApplication.runningApplications(withBundleIdentifier:id).contains(where:{
+               !$0.isTerminated && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+           }) {
+            feedback = "另一个版本仍在运行。听完旧片段后，请先退出旧版再连接。"
+            return
+        }
+        bluetooth.start(restoring:idToRestore)
+    }
+    // Keep the original file URL all the way from the writer to the button.
+    // Revalidate at click time, including clicks queued while the row changed.
+    var savedFile:URL? {
+        guard !state.savingAudio, let file=state.recordingResult?.file,
+              file.deletingLastPathComponent().standardizedFileURL.path == saveFolder?.standardizedFileURL.path else { return nil }
+        return file
+    }
+    var canPlayFile:Bool {
+        state.phase == .idle && !state.savingAudio && !state.centerBusy && state.recordingNotice == nil
+    }
+    private func available(_ file:URL) -> Bool {
+        guard savedFile == file else { return false }
+        guard RecordingResult.isAvailable(file) else {
+            feedback = "找不到这段录音或无法读取，请检查保存位置。"
+            return false
+        }
+        return true
+    }
+    func toggleFile(_ file:URL) {
+        if playingFile == file { stopPlayback(); return }
+        guard canPlayFile, available(file) else { return }
+        stopPlayback()
+        feedback = ""
+        do {
+            let audio = try AVAudioPlayer(contentsOf:file)
+            audio.delegate = self
+            guard audio.play() else {
+                feedback = "无法播放，请检查 Mac 输出设备。"
+                return
+            }
+            player = audio
+            playingFile = file
+        } catch { feedback = "无法播放这段录音，请检查 WAV 文件。" }
+    }
+    func copyFile(_ file:URL, to pasteboard:NSPasteboard = .general) {
+        clearCopy?.cancel()
+        copiedFile = nil
+        guard available(file) else { return }
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([file as NSURL]) else {
+            feedback = "无法复制录音文件，请重试。"
+            return
+        }
+        feedback = ""
+        copiedFile = file
+        let clear = DispatchWorkItem { [weak self] in self?.copiedFile = nil }
+        clearCopy = clear
+        DispatchQueue.main.asyncAfter(deadline:.now()+2,execute:clear)
+    }
+    func stopPlayback() {
+        playbackToken &+= 1
+        if playingFile != nil { playingFile = nil }
+        if playing { playing = false }
+        if preparing { preparing = false }
+        player?.stop()
+        player = nil
+    }
+    func previewSetting(_ enabled:Bool) {
+        guard !dailyRequested else { return }
+        stopPlayback()
+        feedback = ""
+        bluetooth.setPreview(enabled)
+    }
+    func chooseMode(_ filtered:ListeningMode) {
+        guard effect != filtered else { return }
+        effect = filtered
+        if playing || preparing {
+            let position = player?.currentTime ?? 0
+            stopPlayback()
+            play(from:position)
+        }
+    }
+    func play(from position:Double = 0) {
+        if playing || preparing { stopPlayback(); return }
+        if playingFile != nil { stopPlayback() }
+        feedback = ""
+        preparing = true
+        playbackToken &+= 1
+        let token = playbackToken
+        let mode = effect
+        bluetooth.preview { [weak self] clip in
+            guard let self, self.playbackToken == token else { return }
+            guard let clip, self.state.preview == .playable else { self.stopPlayback(); return }
+            self.playbackQueue.async { [weak self] in
+                let data = clip.waveData(mode:mode)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.playbackToken == token, self.state.preview == .playable else { return }
+                    self.preparing = false
+                    do {
+                        let player = try AVAudioPlayer(data:data)
+                        player.delegate = self
+                        if position < player.duration { player.currentTime = position }
+                        self.player = player
+                        self.playing = player.play()
+                        if !self.playing { self.feedback = "无法播放，请检查 Mac 输出设备。" }
+                    } catch { self.feedback = "无法加载本次试听，请重新采集。" }
+                }
+            }
+        }
+    }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag:Bool) {
+        guard self.player === player else { return }
+        stopPlayback()
+        if !flag { feedback = "播放中断，请检查录音文件。" }
+    }
+    func audioPlayerDecodeErrorDidOccur(_ player:AVAudioPlayer, error:Error?) {
+        audioPlayerDidFinishPlaying(player,successfully:false)
+    }
+    func exportLog() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "AI-Voice-Remote-\(Int(Date().timeIntervalSince1970)).csv"
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.bluetooth.export(url) { [weak self] ok in
+                self?.feedback = ok ? "已导出时序和统计数据，无语音内容。" : "导出失败，请选择可写目录。"
+            }
+        }
+    }
+}
+struct Envelope: View {
+    var history: [Float]
+    var live: Bool
+    var body: some View {
+        Canvas { ctx, rect in
+            let step = rect.width / 120
+            for i in 0..<120 {
+                let j = i - 120 + history.count
+                let level = j >= 0 ? CGFloat(history[j]) : 0
+                let height = max(2,rect.height * level)
+                let bar = CGRect(x:CGFloat(i)*step,y:(rect.height-height)*0.5,
+                                 width:step*0.62,height:height)
+                let style = live && j >= 0 ? Color.teal : Color.secondary.opacity(j < 0 ? 0.20 : 0.55)
+                ctx.fill(Path(roundedRect:bar,cornerRadius:2),with:.color(style))
+            }
+        }.accessibilityLabel("最近 120 帧音频峰值波形")
+    }
+}
+private struct SettingsGroup<Content:View>:View {
+    @ViewBuilder var content:Content
+    var body:some View {
+        VStack(alignment:.leading,spacing:0) { content }
+            .padding(.horizontal,15).padding(.vertical,3)
+            .background(.background,in:RoundedRectangle(cornerRadius:13))
+            .overlay(RoundedRectangle(cornerRadius:13).stroke(.primary.opacity(0.06),lineWidth:1))
+    }
+}
+
+struct ControlTitle:View {
+    let title:String
+    let symbol:String
+    init(_ title:String,_ symbol:String) { self.title = title; self.symbol = symbol }
+    var body:some View {
+        HStack(spacing:9) {
+            Image(systemName:symbol).frame(width:18).foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text(title).fontWeight(.medium)
+        }.fixedSize()
+    }
+}
+
+struct DiagnosticsHeader:View {
+    @Binding var expanded:Bool
+    var body:some View {
+        Button { expanded.toggle() } label:{
+            HStack(spacing:8) {
+                ControlTitle("测试与诊断","waveform.path.ecg")
+                Spacer(minLength:4)
+                Text(expanded ? "收起" : "展开").font(.callout).foregroundStyle(Color.accentColor)
+                Image(systemName:expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal,15)
+            .frame(maxWidth:.infinity,minHeight:44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("测试与诊断")
+        .accessibilityValue(expanded ? "已展开" : "已收起")
+    }
+}
+
+struct CaptureView:View {
+    @ObservedObject var model:CaptureModel
+    @ObservedObject var sender:VoiceSender
+    init(model:CaptureModel) {
+        self.model = model
+        self.sender = model.sender
+    }
+    private var state:CaptureStatus { model.state }
+    private var active:Bool { state.phase != .idle }
+    private var busy:Bool { active || state.centerBusy }
+    private var blackRecording:Bool { model.blackFolder != nil || state.localMode }
+    private var status:String {
+        if !state.ready { return state.link }
+        if sender.ringOnly { return sender.dailyActive ? sender.label : "仅测滚动 · 不提交" }
+        if let notice = state.recordingNotice { return notice }
+        if sender.skyVoice { return sender.netflixStatus }
+        if state.centerBusy && !state.centerStatus.isEmpty { return state.centerStatus }
+        if blackRecording { return active ? "正在录音" : "按住黑键录音，松开保存" }
+        if sender.checkingCenter { return "按键测试中 · 不发送，不最小化" }
+        switch state.phase {
+        case .waiting: return "等待声音"
+        case .receiving: return "正在收音"
+        case .idle:
+            switch state.reason {
+            case "release" where state.metrics.frames == 0 && state.gesture != .tap: return "未收到声音"
+            case "center_interrupted","packet_gap","remote_timeout","no_first_notification","no_decodable_frame":
+                return "收音中断，请重试"
+            default: break
+            }
+            if sender.dailyActive {
+                return sender.recentDailyStatus ?? "长按黑键听写 · 长按白键录音"
+            }
+            if model.dailyRequested { return sender.trusted ? "正在接入遥控器按键" : "等待辅助功能授权 · 已保留日常模式" }
+            if sender.whiteFolder != nil { return "长按白键 2 秒开始录音" }
+            if state.preview == .armed { return "按住黑键试听 · 不发送" }
+            if sender.shortcutsOnly { return "仅切换应用" }
+            if sender.enabled { return "按住黑键说话" }
+            return state.metrics.frames > 0 ? "仅收音 · 未听写或保存" : "等待按键"
+        }
+    }
+    private var header:some View {
+        HStack(spacing:12) {
+            Image(nsImage:NSApplication.shared.applicationIconImage)
+                .resizable().interpolation(.high).scaledToFit()
+                .frame(width:48,height:48).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:5) {
+                Text("飞咕").font(.title2.bold())
+                HStack(spacing:6) {
+                    Circle().fill(state.ready ? Color.teal : .secondary).frame(width:7,height:7)
+                    Text(state.ready ? "Chromecast 已连接 · 语音就绪" : state.linked ? "蓝牙已连接" : "蓝牙未连接")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Toggle("自动连接",isOn:Binding(get:{model.autoConnect},set:model.setAutoConnect))
+                .toggleStyle(.checkbox).font(.callout)
+                .help("启动时连接上次使用的遥控器。主动断开会取消自动连接。")
+            Button(state.running ? "断开连接" : "连接遥控器") { model.connection() }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .help(state.running ? "断开并关闭自动连接" : "连接遥控器")
+        }
+    }
+    private var waveform:some View {
+        VStack(spacing:8) {
+            HStack {
+                Label(status,systemImage:state.savingAudio ? "record.circle.fill" : active ? "mic.fill" : "mic")
+                    .font(.headline).foregroundStyle(state.savingAudio ? Color.red : active ? Color.teal : Color.primary)
+                    .fixedSize(horizontal:false,vertical:true)
+                Spacer()
+                Text(String(format:"%.1f s",state.metrics.span))
+                    .font(.system(size:26,weight:.semibold,design:.rounded)).monospacedDigit()
+            }
+            Envelope(history:state.levels,live:active).frame(height:40)
+        }.padding(.horizontal,16).padding(.vertical,12)
+            .background(Color.teal.opacity(0.06),in:RoundedRectangle(cornerRadius:13))
+    }
+    @ViewBuilder private var preview:some View {
+        HStack(spacing:10) {
+            ControlTitle(state.preview == .playable ? "本地试听" : "试听下一次","headphones")
+            Spacer()
+            switch state.preview {
+            case .playable:
+                Picker("试听音效",selection:Binding(get:{model.effect},set:model.chooseMode)) {
+                    ForEach(ListeningMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width:155)
+                Button(model.playing || model.preparing ? "停止" : "播放") { model.play() }
+                    .buttonStyle(.borderedProminent)
+                Button("清除") { model.previewSetting(false) }
+            case .capturing:
+                Text(state.previewFull ? "已暂存前 90 秒" : String(format:"%.1f / 90 秒",state.previewDuration))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            case .armed,.off:
+                if state.preview == .armed { Text("仅试听，不发送").foregroundStyle(.secondary) }
+                Toggle("试听下一次",isOn:Binding(get:{state.preview == .armed},set:model.previewSetting))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .disabled(active || !state.ready || sender.centerEnabled)
+                    .help("仅下一次收音可回放，最多 90 秒，不保存、不发送。")
+            }
+        }.frame(minHeight:39)
+    }
+    private func metric(_ name:String,_ value:String)->some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(name).font(.callout).foregroundStyle(.secondary)
+            Text(value).monospacedDigit()
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var diagnostics:some View {
+        let m = state.metrics
+        return VStack(alignment:.leading,spacing:9) {
+            if !blackRecording && !model.dailyRequested, #available(macOS 26.0,*) {
+                SenderTests(sender:sender,ready:state.ready,busy:busy,preview:state.preview != .off)
+                Divider()
+            } else if sender.dailyActive {
+                HStack {
+                    Text(sender.label)
+                    Spacer()
+                    if !sender.checkTapsOnly && !sender.skyVoice {
+                        Button("测试短按（不发送）") { sender.setTapCheck(true) }.disabled(busy)
+                    }
+                }
+                if let reason = sender.firstTapBlock {
+                    Text("首次拦截 · " + reason).font(.callout).foregroundStyle(.secondary)
+                }
+                Divider()
+            }
+            HStack {
+                Text(state.hardware.isEmpty ? "收音统计" : state.hardware).foregroundStyle(.secondary)
+                Spacer()
+                Button("导出诊断日志…") { model.exportLog() }
+            }
+            HStack {
+                metric("采样率",m.rate == 0 ? "—" : "\(m.rate) Hz")
+                metric("解码时长",String(format:"%.2f s",m.pcm))
+                metric("有效帧 / 通知","\(m.frames) / \(m.notifications)")
+                metric("最大帧间隔",String(format:"%.1f ms",m.gap*1000))
+            }
+            if !state.recentGestures.isEmpty { Text("最近按键　" + state.recentGestures.joined(separator:" → ")) }
+            if !state.centerStatus.isEmpty { Text(state.centerStatus) }
+            HStack {
+                Text(state.long ? "连续 60 秒已达标" : "连续 60 秒待验证")
+                Spacer()
+                Text("连续启停 \(state.streak) 次 · 最佳 \(state.best) / 20")
+                Spacer()
+                Text("近满幅 \(m.clipped)")
+            }
+            if !active && state.ready && state.reason == "release", let issue = m.issue, state.gesture != .tap {
+                Text("未计入连续启停，" + issue).foregroundStyle(.orange)
+            }
+            if state.dropped > 0 { Text("已覆盖最早的 \(state.dropped) 条事件。").foregroundStyle(.orange) }
+        }.font(.callout).fixedSize(horizontal:false,vertical:true)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:16) {
+            header
+            GeometryReader { area in
+                HStack(alignment:.top,spacing:GuideLayout.gap) {
+                    RemoteGuide(sender:sender)
+                        .frame(width:GuideLayout.panelWidth(in:area.size.width))
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment:.leading,spacing:12) {
+                                ConnectionGuide(model:model,sender:sender)
+                                waveform
+                                controls
+                            }.padding(.trailing,5).padding(.bottom,8)
+                        }
+                        .onChange(of:model.showDetails) { expanded in
+                            if expanded { proxy.scrollTo("diagnostics",anchor:.bottom) }
+                        }
+                    }
+                }
+            }
+        }.padding(GuideLayout.inset).frame(minWidth:824,idealWidth:GuideLayout.initial.width,
+                            minHeight:654,idealHeight:GuideLayout.initial.height)
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshAuthorization()
+        }
+    }
+    @ViewBuilder private var controls:some View {
+        Group {
+            if let text = sender.unsavedTranscript {
+                HStack {
+                    DisclosureGroup((sender.writeIssue ?? "上次未完整写入") + " · 查看听写（60 秒）",isExpanded:$model.showTranscript) {
+                        ScrollView { Text(text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
+                            .frame(maxHeight:80)
+                    }
+                    Button("清除") { sender.discardTranscript() }
+                }.onDisappear { model.showTranscript = false }
+            }
+            if #available(macOS 26.0,*) {
+                DailyControls(model:model,sender:sender)
+            }
+            SettingsGroup {
+                RecordingControls(model:model,sender:sender)
+                if !model.dailyRequested && !blackRecording && sender.whiteFolder == nil {
+                    Divider()
+                    preview
+                }
+            }
+            if !model.dailyRequested && !blackRecording && sender.trusted, #available(macOS 26.0,*) {
+                SettingsGroup {
+                    SendControls(sender:sender,ready:state.ready,busy:busy,preview:state.preview != .off)
+                }
+            }
+            if !model.feedback.isEmpty {
+                Text(model.feedback).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            VStack(spacing:0) {
+                DiagnosticsHeader(expanded:$model.showDetails)
+                if model.showDetails {
+                    Divider().padding(.horizontal,15)
+                    diagnostics.foregroundStyle(.secondary)
+                        .padding(.horizontal,15).padding(.vertical,12)
+                }
+            }
+            .background(.background,in:RoundedRectangle(cornerRadius:13))
+            .overlay(RoundedRectangle(cornerRadius:13).stroke(.primary.opacity(0.07)).allowsHitTesting(false))
+            .id("diagnostics")
+        }
+    }
+}
+
+private struct DailyControls:View {
+    @ObservedObject var model:CaptureModel
+    @ObservedObject var sender:VoiceSender
+    private var busy:Bool { model.state.phase != .idle || model.state.centerBusy }
+    private func row(_ key:String, _ action:String) -> some View {
+        HStack(spacing:8) {
+            Text(key).fontWeight(.medium).frame(width:91,alignment:.leading)
+            Text(action).foregroundStyle(.secondary)
+        }.fixedSize().frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private typealias VoiceChoiceState<Value> = SwiftUI.State<Value>
+    @VoiceChoiceState private var showSkyChoice = false
+    @VoiceChoiceState private var proposedRemote:UUID?
+    private var skyPreference:some View {
+        HStack(spacing:8) {
+            ControlTitle("Skydive 实时语音","mic")
+            Spacer()
+            if sender.remembersSkyRelay {
+                Text("已记住此遥控器").font(.callout).foregroundStyle(.secondary)
+                Button("取消记住") { sender.forgetSkyRelay() }
+                    .help("结束飞咕的 Skydive 麦克风连接，下次重新确认。")
+            } else {
+                Text("短按 Netflix 进入").font(.callout).foregroundStyle(.secondary)
+                Button("记住此遥控器…") {
+                    proposedRemote=sender.dailyRemote
+                    showSkyChoice=true
+                }.disabled(busy || !sender.idleForDaily)
+            }
+        }.frame(minHeight:38)
+        .alert("允许并记住这只遥控器？",isPresented:$showSkyChoice,presenting:proposedRemote) { remote in
+            Button("取消",role:.cancel) {}
+            Button("允许并记住") { sender.rememberSkyForNextEntry(remote) }
+        } message:{ _ in
+            Text("下次按 Netflix 进入 Skydive 时，飞咕将自动允许系统代收。只有长按黑键且 Skydive 已开麦才传声。Mac 无法区分共用系统收音的应用，其他应用也可能听到。使用前请在控制中心确认只有 Skydive 用麦克风。现在不会开麦，可随时取消记住。")
+        }
+    }
+    @ViewBuilder private var skyConsent:some View {
+        if sender.skyVoice && sender.skyRelayDetected && !sender.skyRelayAllowed {
+            Divider()
+            VStack(alignment:.leading,spacing:6) {
+                Text(sender.remembersSkyRelay ? "收音状态已变化 · 当前静音" : "Skydive 系统代收 · 当前静音").fontWeight(.medium)
+                Text("请在控制中心确认只有 Skydive 使用麦克风。共用系统收音的其他应用也可能听到。")
+                    .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                HStack {
+                    if !sender.remembersSkyRelay {
+                        Button("允许并记住") { sender.allowSkyRelay(remember:true) }
+                            .buttonStyle(.borderedProminent)
+                        Text("也可长按 Netflix 2 秒").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    Button("仅本次允许") { sender.allowSkyRelay() }
+                        .buttonStyle(.bordered)
+                        .help("退出麦克风后失效。")
+                }.disabled(busy)
+            }.padding(.vertical,6)
+        }
+        if sender.remembersSkyRelay || (sender.dailyActive && !sender.skyVoice) {
+            Divider()
+            skyPreference
+        } else if sender.skyVoice && sender.skyRelayDetected && sender.skyRelayAllowed {
+            Divider()
+            VStack(alignment:.leading,spacing:5) {
+                HStack {
+                    Text("Skydive 仅本次允许 · 退出后失效").fontWeight(.medium)
+                    Spacer()
+                    Button("改为允许并记住") { sender.allowSkyRelay(remember:true) }
+                        .buttonStyle(.borderedProminent).disabled(busy)
+                }
+                Text("确认只有 Skydive 用麦克风后再记住。共用系统收音的其他应用也可能听到。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }.padding(.vertical,6)
+        }
+    }
+    var body:some View {
+        SettingsGroup {
+            HStack {
+                ControlTitle("日常模式","gamecontroller")
+                Spacer()
+                if sender.dailyActive {
+                    if sender.skyVoice {
+                        Text(sender.skyConnecting ? "等待 Skydive 就绪" : sender.skySilenceTest ? "Skydive · 全程静音" : "Skydive · 遥控器麦克风").foregroundStyle(.orange)
+                        Button(sender.skyConnecting ? "取消等待" : "退出麦克风") { sender.stopSkyVoice() }
+                    } else if sender.skySilenceTest {
+                        Text("静音检查 · 按 Netflix").foregroundStyle(.orange)
+                        Button("结束检查") { sender.setTapCheck(false) }.disabled(busy)
+                    } else if sender.ringOnly {
+                        Text("圆环测试 · 不提交").foregroundStyle(.orange)
+                        Button("结束测试") { sender.setTapCheck(false) }.disabled(busy)
+                    } else if sender.checkTapsOnly {
+                        Text("短按只核对，不发送").foregroundStyle(.orange)
+                        Button("结束核对") { sender.setTapCheck(false) }.disabled(busy)
+                            .help("所有聊天恢复短按发送。结束核对不会提交现有文字。")
+                    } else {
+                        Text("听写已开启 · 白键确认发送").foregroundStyle(.secondary)
+                    }
+                } else if !sender.trusted {
+                    Text(model.dailyRequested ? "已记住 · 等待授权" : "请先完成上方授权").foregroundStyle(.secondary)
+                } else if model.dailyRequested {
+                    if model.dailyError != nil {
+                        Button("重试") { model.setDaily(true) }.disabled(!model.canStartDaily)
+                    } else { Text("等待遥控器就绪").foregroundStyle(.secondary) }
+                } else if sender.enabled || sender.centerEnabled || model.blackFolder != nil || sender.mode == .codexTrial {
+                    Text("请先退出单独模式").foregroundStyle(.secondary)
+                } else {
+                    Text("听写、录音和快捷键一起用").foregroundStyle(.secondary)
+                }
+                Toggle("日常模式",isOn:Binding(get:{model.dailyRequested},set:model.setDaily))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .disabled(!sender.trusted || (model.dailyRequested ? sender.dailyActive && (busy || sender.checkTapsOnly) : !model.canStartDaily))
+                    .help("记住这只遥控器，重连后恢复按键。开启后独占遥控器。关闭后可单独设置。")
+            }.frame(minHeight:40)
+            if sender.checkTapsOnly && !sender.dailyActive {
+                HStack {
+                    Text("短按核对中 · 不发送").foregroundStyle(.orange)
+                    Spacer()
+                    Button("结束核对") { sender.setTapCheck(false) }.disabled(busy || !sender.idleForDaily)
+                }.padding(.bottom,6)
+            }
+            if !sender.checkTapsOnly {
+                skyConsent
+            }
+            if sender.dailyActive {
+                Divider()
+                Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:9) {
+                    if sender.ringOnly {
+                        GridRow { row("圆环 ↑ ↓","上下滚动"); row("圆环 ← →","横向滚动") }
+                        GridRow { row("短按","滚动一段"); row("按住","连续滚动") }
+                    } else {
+                        GridRow {
+                            row("长按黑键",sender.skyConnecting ? "连接中，先松手" : sender.skySilenceTest ? "静音检查" : sender.skyVoice ? "按住说，松开停" : "听写到草稿")
+                            row("短按白键",sender.skyConnecting || sender.skySilenceTest ? "不发送" : sender.skyVoice ? "确认本次语音文字" : sender.checkTapsOnly ? "仅核对" : "确认当前正文")
+                        }
+                        if sender.skySilenceTest {
+                            GridRow { row("Netflix",sender.skyVoice ? "退出麦克风" : "进入静音检查"); row("其他快捷键","暂停") }
+                        } else {
+                            GridRow { row("圆环 ↑ ↓",sender.checkTapsOnly ? "核对时暂停" : "上下滚动"); row("圆环 ← →",sender.checkTapsOnly ? "核对时暂停" : "移光标 / 横滚") }
+                            GridRow { row("白键 2 秒","开始连续录音"); row("静音键 2 秒","停止并保存") }
+                            GridRow {
+                                if !sender.skyVoice && !sender.checkTapsOnly {
+                                    HStack(spacing:8) {
+                                        Text("Netflix").fontWeight(.medium).frame(width:91,alignment:.leading)
+                                        Button("进入 Skydive 语音") { sender.startSkyFromPanel() }
+                                            .buttonStyle(.link).disabled(busy || !sender.idleForDaily)
+                                            .help("先显示 Skydive 浮窗。进入后长按黑键，看到「正在听」再说。")
+                                    }.fixedSize().frame(maxWidth:.infinity,alignment:.leading)
+                                } else {
+                                    row("Netflix",sender.skyVoice ? "退出麦克风" : "聚焦 Skydive")
+                                }
+                                row("YouTube","切换 AI")
+                            }
+                            GridRow { row("返回键 1 秒","松手最小化窗口"); row("短按返回键",sender.checkTapsOnly || sender.skyVoice ? "暂停编辑" : "撤听写 / 删一字") }
+                            if sender.homeAvailable {
+                                GridRow { row("PPT 放映","圆环左右翻页"); row("短按返回键","退出放映") }
+                                GridRow { row("短按主页键","展开或收起调度中心"); row("短按黑键","确认纯听写草稿") }
+                                GridRow { row("电源键 3 秒","确认解除配对"); row("信号源 1 秒","退出当前应用") }
+                                    .help("电源键会打开 Mac 的忽略设备确认。信号源键请求退出当前应用，包括它的所有窗口。若提示保存，请自行确认。")
+                            }
+                        }
+                    }
+                }.font(.callout).padding(.vertical,11)
+            } else if let error = model.dailyError {
+                Text("未启用 · " + error).foregroundStyle(.orange).font(.callout).padding(.bottom,8)
+            }
+        }
+    }
+}
+
+struct RecordingControls:View {
+    @ObservedObject var model:CaptureModel
+    @ObservedObject var sender:VoiceSender
+    private var state:CaptureStatus { model.state }
+    private var folder:URL? { model.blackFolder ?? sender.whiteFolder ?? model.saveFolder }
+    private var locked:Bool { model.blackFolder != nil || sender.whiteFolder != nil }
+    private var canEnable:Bool {
+        model.saveFolder != nil && state.ready && state.phase == .idle && state.preview == .off &&
+        !sender.testing && !sender.centerEnabled && !state.centerBusy
+    }
+    private func displayPath(_ folder:URL) -> String {
+        let path = (folder.path as NSString).abbreviatingWithTildeInPath
+        return path.hasPrefix("~/Music/") ? "音乐 / " + path.dropFirst(8) : path
+    }
+    var body:some View {
+        HStack(spacing:10) {
+            ControlTitle("录音保存位置","folder")
+            Spacer(minLength:6)
+            if let folder {
+                Button(action:model.openRecordings) {
+                    HStack(spacing:4) {
+                        Text(displayPath(folder)).lineLimit(1).truncationMode(.middle)
+                        Image(systemName:"arrow.up.forward").font(.caption)
+                    }
+                }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                    .accessibilityLabel("打开录音文件夹").accessibilityValue(folder.path)
+                    .help("在访达中打开 " + folder.path)
+            }
+            Button(folder == nil ? "选择文件夹…" : "更改…",action:model.selectRecordingFolder)
+                .disabled(!model.canChooseFolder)
+                .help(sender.dailyActive ? "关闭日常模式后可更改位置" : locked ? "停用录音模式后可更改位置" : "只更改保存位置，不启动录音")
+        }.frame(minHeight:40)
+        if !model.dailyRequested || state.recordingNotice != nil {
+            Divider()
+            HStack(spacing:9) {
+                ControlTitle("录音模式","waveform")
+                Spacer()
+                if model.blackFolder != nil {
+                    Text("黑键分段 · 不发送").foregroundStyle(.secondary)
+                    Button(model.pausedSending == nil ? "停用录音" : "退出并恢复发送",action:model.exitRecording)
+                        .disabled(state.phase != .idle)
+                } else if sender.whiteFolder != nil {
+                    if state.recordingNotice != nil {
+                        Button("停止并保存") { model.bluetooth.finishWhiteRecording() }
+                            .buttonStyle(.borderedProminent).tint(.red)
+                    } else {
+                        Text("白键连续").foregroundStyle(.secondary)
+                        Button("停用白键录音") { sender.toggleCenter() }.disabled(state.phase != .idle || state.centerBusy)
+                    }
+                } else {
+                    Button("白键连续录音") { model.enableRecorder(white:true) }
+                        .disabled(!canEnable || sender.mode == .codexTrial)
+                        .help("接管遥控器按键。长按白键 2 秒开始，长按静音键 2 秒保存。")
+                    Button(sender.enabled ? "黑键录音并暂停听写" : "黑键分段录音") { model.enableRecorder(white:false) }
+                        .disabled(!canEnable)
+                        .help("暂停 AI 发送，按住黑键录音，每次松手保存一段 WAV。")
+                }
+            }.frame(minHeight:40)
+        }
+        if !state.savingAudio, let result=state.recordingResult {
+            if let file=model.savedFile {
+                let playing=model.playingFile==file
+                let copied=model.copiedFile==file
+                HStack(spacing:8) {
+                    Text(result.message).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled).foregroundStyle(.secondary).help(file.lastPathComponent)
+                    Spacer(minLength:0)
+                    Button { model.toggleFile(file) } label: {
+                        Label(playing ? "停止" : "播放",systemImage:playing ? "stop.fill" : "play.fill")
+                    }.disabled(!playing && !model.canPlayFile)
+                        .help(playing ? "停止播放" : "播放这段录音")
+                    Button { model.copyFile(file) } label: {
+                        Label(copied ? "已复制" : "复制",systemImage:copied ? "checkmark" : "doc.on.doc")
+                            .frame(minWidth:57)
+                    }.help("复制 WAV 文件，可用 ⌘V 粘贴").accessibilityLabel(copied ? "已复制录音文件" : "复制录音文件")
+                }.font(.callout).controlSize(.small).padding(.bottom,8)
+            } else if case .failed(let reason)=result {
+                Text(reason).lineLimit(2).textSelection(.enabled)
+                    .font(.callout).foregroundStyle(.secondary).padding(.bottom,8)
+            }
+        }
+    }
+}
+@MainActor final class CaptureDelegate: NSObject, NSApplicationDelegate {
+    let model = CaptureModel()
+    func applicationDidFinishLaunching(_ notification:Notification) { model.restoreConnection() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
+    func applicationWillTerminate(_ notification:Notification) {
+        if #available(macOS 26.0,*) { model.sender.shutdown() }
+        model.stopPlayback()
+        model.bluetooth.stop("quit")
+    }
+}
+@main
+struct AIVoiceRemoteApp: App {
+    @NSApplicationDelegateAdaptor(CaptureDelegate.self) var delegate
+    var body: some Scene {
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        Window("飞咕 · \(version)",id:"capture") { CaptureView(model:delegate.model) }
+            .defaultSize(width:GuideLayout.initial.width,height:GuideLayout.initial.height)
+            .windowResizability(.contentMinSize)
+    }
+}

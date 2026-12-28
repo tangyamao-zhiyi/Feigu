@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>飞咕 @VERSION@</title>
+    <welcome file="Welcome.html" mime-type="text/html"/>
+    <conclusion file="Finish.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="@MINIMUM@"/></allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="feigu"/>
+        <line choice="mic"/>
+    </choices-outline>
+    <choice id="feigu" visible="false" start_selected="true" title="飞咕">
+        <pkg-ref id="local.aivoiceremote.pkg.Feigu"/>
+    </choice>
+    <choice id="mic" visible="false" start_selected="true" title="飞咕麦克风">
+        <pkg-ref id="local.aivoiceremote.pkg.FeiguMic"/>
+    </choice>
+    <pkg-ref id="local.aivoiceremote.pkg.Feigu" version="@VERSION@" auth="Root" onConclusion="none">#Feigu.pkg</pkg-ref>
+    <pkg-ref id="local.aivoiceremote.pkg.Feigu">
+        <must-close><app id="local.aivoiceremote.capture"/></must-close>
+    </pkg-ref>
+    <pkg-ref id="local.aivoiceremote.pkg.FeiguMic" version="@MIC_VERSION@" auth="Root" onConclusion="none">#FeiguMic.pkg</pkg-ref>
+</installer-gui-script>

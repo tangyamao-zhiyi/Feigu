@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1490" viewBox="0 0 1200 1490" role="img" aria-labelledby="title desc">
+  <title id="title">飞咕遥控器操作指南 · 0.3.57</title>
+  <desc id="desc">Chromecast Voice Remote 的十组按键。日常模式下长按黑键听写，短按白键发送。白键长按两秒开始录音，静音键长按两秒保存。智医AI 唐亚貌 tangyamao@gmail.com</desc>
+  <defs>
+    <linearGradient id="base" x2=".85" y2="1"><stop stop-color="#ebf6ff"/><stop offset=".35" stop-color="#f6faff"/><stop offset="1" stop-color="#eff9fa"/></linearGradient>
+    <linearGradient id="shell"><stop stop-color="#cdd8e2"/><stop offset=".1" stop-color="#eef3f7"/><stop offset=".31" stop-color="#fff"/><stop offset=".62" stop-color="#f8fafc"/><stop offset=".92" stop-color="#e2e8ee"/><stop offset="1" stop-color="#ced8e1"/></linearGradient>
+    <linearGradient id="cap" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#edf2f7"/></linearGradient>
+    <linearGradient id="soft" x2="0" y2="1"><stop stop-color="#c5d1dd"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <linearGradient id="foot" x2="1" y2=".3"><stop stop-color="#092346"/><stop offset="1" stop-color="#083d56"/></linearGradient>
+    <filter id="remote" x="-45%" width="200%" y="-15%" height="140%"><feDropShadow dx="5" dy="16" stdDeviation="19" flood-color="#133059" flood-opacity=".21"/></filter>
+    <filter id="raised" x="-35%" width="180%" y="-30%" height="175%"><feDropShadow dx="0" dy="3" stdDeviation="2.2" flood-color="#1f3657" flood-opacity=".24"/></filter>
+    <g id="key" filter="url(#raised)"><circle r="38" fill="#cdd7e0"/><circle r="37" cy="-1" fill="url(#cap)" stroke="white" stroke-width="1.6"/></g>
+    <g id="small" filter="url(#raised)"><circle r="26" fill="url(#cap)" stroke="white" stroke-width="1.6"/></g>
+    <style>
+      text{font-family:"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#0c2443}
+      .top{font-size:21px;letter-spacing:2.3px;font-weight:700;fill:#1162bf}
+      .title{font-size:65px;font-weight:700;letter-spacing:.4px}
+      .subtitle{font-weight:500;font-size:27px;fill:#365776}
+      .label{font-size:32px;font-weight:650}
+      .note{font-size:24px;fill:#344f6c;font-weight:500}
+      .minor{font-size:21px;fill:#486581;font-weight:500}
+      .wire{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+      .symbol{fill:none;stroke:#17283d;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+      .bright{fill:#fff;font-size:24px;font-weight:550}
+    </style>
+  </defs>
+  <path fill="url(#base)" d="M0 0H1200V1490H0Z"/>
+  <g stroke="#068a9b" stroke-linecap="round" stroke-width="5.5"><path d="M61 54v7m10-17v27m10-36v45m10-33v21m10-17v12"/></g>
+  <text x="120" y="66" class="top">FEIGU  /  macOS</text>
+  <text x="1141" y="66" class="minor" text-anchor="end">Chromecast Voice Remote　·　v0.3.57</text>
+  <text x="54" y="151" class="title">飞咕遥控器操作指南</text>
+  <text x="58" y="210" class="subtitle">日常模式下，按住黑键说话，松开看草稿，短按白键发送。</text>
+  <path stroke="#c6d9eb" stroke-width="1.6" d="M58 245H1142"/>
+  <g filter="url(#remote)">
+    <rect x="713" y="449" width="16" height="108" rx="8" fill="#bbc7d3"/>
+    <rect x="717" y="451" width="12" height="51" rx="5" fill="url(#soft)"/>
+    <rect x="717" y="504" width="12" height="51" rx="5" fill="url(#soft)"/>
+    <rect x="477" y="283" width="246" height="761" rx="123" fill="url(#shell)" stroke="#c3d3e2" stroke-width="1"/>
+    <rect x="480" y="285" width="240" height="756" rx="120" fill="none" stroke="#fff" stroke-width="2" opacity=".86"/>
+  </g>
+  <g transform="translate(600,403)">
+    <circle r="108" fill="#d0d8df"/>
+    <circle r="106" fill="url(#cap)" stroke="white" stroke-width="1.5" filter="url(#raised)"/>
+    <g fill="#a6b6c6"><circle cy="-87" r="3.5"/><circle cy="87" r="3.5"/><circle cx="-87" r="3.5"/><circle cx="87" r="3.5"/></g>
+    <circle r="41" fill="#dbe3eb"/><use href="#key"/>
+  </g>
+  <use href="#key" x="543" y="559"/>
+  <path class="symbol" d="M556 558h-26l10-10m-10 10l10 10"/>
+  <circle cx="657" cy="559" r="38" fill="#151b24" filter="url(#raised)"/>
+  <g fill="#fff"><circle cx="647" cy="559" r="10"/><circle cx="665" cy="552" r="5.3"/><circle cx="665" cy="566" r="5.3"/><circle cx="677" cy="549" r="3"/></g>
+  <use href="#key" x="543" y="658"/><use href="#key" x="657" y="658"/>
+  <path fill="#17283d" d="M525 655l18-15 18 15-3 3-15-12-15 12zm5 2 13-10 13 10v14h-10v-10h-6v10h-10z"/>
+  <path fill="#17283d" d="M640 652h7l10-10v31l-10-10h-7z"/>
+  <path class="symbol" d="m663 653 11 11m0-11-11 11" style="stroke-width:3"/>
+  <use href="#key" x="543" y="757"/><use href="#key" x="657" y="757"/>
+  <text text-anchor="middle" x="543" y="761" style="font:bold 13.6px Arial,sans-serif;fill:#212d39">YouTube</text>
+  <text text-anchor="middle" x="657" y="761" style="font:bold 13.7px Arial,sans-serif;fill:#cc2136">NETFLIX</text>
+  <rect x="512" y="830" width="176" height="58" rx="29" fill="url(#soft)"/>
+  <use href="#small" x="543" y="859"/><use href="#small" x="657" y="859"/>
+  <rect x="595" y="857" width="10" height="4" rx="2" fill="#445463"/>
+  <path class="symbol" style="stroke-width:2.7" d="M537 850a11 11 0 1 0 12 0m-6-4v13m115-6v-5h-12v22h12v-5m-6-6h17l-5-5m5 5-5 5"/>
+  <circle cx="600" cy="963" r="4.5" fill="#c8d3dd"/>
+  <g><text x="57" y="316" class="label" style="fill:#1762ce">方向圆环</text>
+    <path d="M220 305H417L489 379" stroke="#1762ce" opacity=".77" class="wire"/><circle cx="489" cy="379" r="6" fill="#1762ce" stroke="white" stroke-width="2"/>
+    <text x="57" y="359" class="note">上下滚动，左右横向滚动。</text>
+    <text x="57" y="394" class="note">编辑文字时，左右移光标。</text>
+    <text x="57" y="429" class="note">放映时，左右翻页。</text>
+  </g>
+  <g><text x="810" y="316" class="label" style="fill:#1762ce">白色中键</text>
+    <path d="M785 305H764L710 403H642" stroke="#1762ce" opacity=".77" class="wire"/><circle cx="642" cy="403" r="6" fill="#1762ce" stroke="white" stroke-width="2"/>
+    <text x="810" y="359" class="note">短按发送当前正文。</text>
+    <text x="810" y="394" class="note">长按 2 秒开始连续录音，</text>
+    <text x="810" y="429" class="note">看到「正在录音」可松手。</text>
+  </g>
+  <g><text x="57" y="508" class="label" style="fill:#1762ce">返回键</text>
+    <path d="M184 497H416L478 559H501" stroke="#1762ce" opacity=".77" class="wire"/><circle cx="501" cy="559" r="6" fill="#1762ce" stroke="white" stroke-width="2"/>
+    <text x="57" y="551" class="note">短按撤一段听写，否则删一字。</text>
+    <text x="57" y="586" class="note">放映时短按退出放映。</text>
+    <text x="57" y="621" class="note">长按 1 秒松开，最小化窗口。</text>
+  </g>
+  <g><text x="810" y="508" class="label" style="fill:#1762ce">黑色语音键</text>
+    <path d="M785 497H762L700 559" stroke="#1762ce" opacity=".77" class="wire"/><circle cx="700" cy="559" r="6" fill="#1762ce" stroke="white" stroke-width="2"/>
+    <text x="810" y="551" class="note">长按说话，松开在光标处插入。</text>
+    <text x="810" y="586" class="note">短按可发送 60 秒内未改的</text>
+    <text x="810" y="621" class="note">纯听写草稿。</text>
+  </g>
+  <g><text x="57" y="685" class="label" style="fill:#007c76">主页键</text>
+    <path d="M184 674H441L457 658H501" stroke="#007c76" opacity=".77" class="wire"/><circle cx="501" cy="658" r="6" fill="#007c76" stroke="white" stroke-width="2"/>
+    <text x="57" y="728" class="note">短按打开调度中心，</text>
+    <text x="57" y="763" class="note">再按一次收起。</text>
+  </g>
+  <g><text x="810" y="685" class="label" style="fill:#007c76">静音键</text>
+    <path d="M785 674H759L743 658H699" stroke="#007c76" opacity=".77" class="wire"/><circle cx="699" cy="658" r="6" fill="#007c76" stroke="white" stroke-width="2"/>
+    <text x="810" y="728" class="note">长按 2 秒停止并保存 WAV。</text>
+    <text x="810" y="763" class="note">在飞咕里可播放或复制文件。</text>
+  </g>
+  <g><text x="57" y="829" class="label" style="fill:#6646b4">YouTube</text>
+    <path d="M234 818H418L479 757H501" stroke="#6646b4" opacity=".77" class="wire"/><circle cx="501" cy="757" r="6" fill="#6646b4" stroke="white" stroke-width="2"/>
+    <text x="57" y="872" class="note">短按切换已打开的 AI。</text>
+    <text x="57" y="907" class="note">实时传声时先退出麦克风。</text>
+  </g>
+  <g><text x="810" y="829" class="label" style="fill:#6646b4">Netflix</text>
+    <path d="M785 818H760L699 757" stroke="#6646b4" opacity=".77" class="wire"/><circle cx="699" cy="757" r="6" fill="#6646b4" stroke="white" stroke-width="2"/>
+    <text x="810" y="872" class="note">短按进入 Skydive 实时语音，</text>
+    <text x="810" y="907" class="note">再按一次退出。</text>
+  </g>
+  <g><text x="57" y="973" class="label" style="fill:#b14a16">电源键</text>
+    <path d="M184 962H416L519 859" stroke="#b14a16" opacity=".77" class="wire"/><circle cx="519" cy="859" r="6" fill="#b14a16" stroke="white" stroke-width="2"/>
+    <text x="57" y="1016" class="note">长按 3 秒松开，申请解除配对。</text>
+    <text x="57" y="1051" class="note">在 Mac 上确认后才会忽略设备。</text>
+  </g>
+  <g><text x="810" y="973" class="label" style="fill:#b14a16">信号源键</text>
+    <path d="M785 962H758L681 859" stroke="#b14a16" opacity=".77" class="wire"/><circle cx="681" cy="859" r="6" fill="#b14a16" stroke="white" stroke-width="2"/>
+    <text x="810" y="1016" class="note">长按 1 秒松开，退出当前应用。</text>
+    <text x="810" y="1051" class="note">浏览器的全部窗口都会受影响。</text>
+  </g>
+  <rect x="50" y="1113" rx="30" width="1100" height="267" fill="url(#foot)"/>
+  <text x="84" y="1172" style="font-size:34px;font-weight:650;fill:#fff">用黑键和 Skydive 连续对话</text>
+  <text x="1114" y="1170" text-anchor="end" style="font-size:22px;fill:#87f2e0">需安装飞咕麦克风插件</text>
+  <path d="M85 1196H1115" stroke="#446479"/>
+  <text x="86" y="1240" class="bright"><tspan fill="#75efdc">01　</tspan>打开空闲浮窗，短按 Netflix。按住黑键，等「Skydive 正在听」再说话。</text>
+  <text x="86" y="1284" class="bright"><tspan fill="#75efdc">02　</tspan>松手停止传声。等回答结束，直接再按住黑键说下一句。</text>
+  <text x="86" y="1340" style="font-size:21px;fill:#c2e5f3">如提示系统代收，先确认只有 Skydive 用麦，再长按 Netflix 2 秒授权并记住遥控器。</text>
+  <text x="58" y="1442" class="minor"><tspan font-weight="650" fill="#0c2443">智医AI · 唐亚貌</tspan>　tangyamao@gmail.com</text>
+  <text x="1142" y="1442" text-anchor="end" class="minor">github.com/tangyamao-zhiyi/Feigu</text>
+</svg>
