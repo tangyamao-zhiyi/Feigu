@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// Only wheel events are posted. No arrow keys, swipe phases or mouse moves.
+/// Only posts wheel events in the verified window.
 @MainActor final class RingWindow {
     let pid:pid_t
     private let app:AXUIElement
@@ -15,7 +15,7 @@ import ApplicationServices
     static private(set) var failure = ""
     private(set) var context = "鼠标位置"
 
-    fileprivate static func hit(_ app:AXUIElement,_ point:CGPoint) -> AXUIElement? {
+    static func hit(_ app:AXUIElement,_ point:CGPoint) -> AXUIElement? {
         var node:AXUIElement?
         guard AXUIElementCopyElementAtPosition(app,Float(point.x),Float(point.y),&node) == .success else { return nil }
         return node
@@ -100,6 +100,54 @@ import ApplicationServices
     }
 }
 
+/// Mouse mode moves the system pointer independently of application focus.
+@MainActor enum DesktopPointer {
+    static var location:CGPoint? { CGEvent(source:nil)?.location }
+
+    static func click(at point:CGPoint) -> Bool {
+        guard AXIsProcessTrusted(), location == point,
+              !CGEventSource.buttonState(.combinedSessionState,button:.left),
+              !CGEventSource.buttonState(.combinedSessionState,button:.right),
+              let down = CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
+              let up = CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else { return false }
+        for event in [down,up] {
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState,value:1)
+            event.post(tap:.cghidEventTap)
+        }
+        return true
+    }
+
+    static func move(_ direction:RingDirection, step:CGFloat) -> Bool {
+        guard AXIsProcessTrusted(),
+              !CGEventSource.buttonState(.combinedSessionState,button:.left),
+              !CGEventSource.buttonState(.combinedSessionState,button:.right),
+              let cursor = CGEvent(source:nil)?.location,
+              let main = NSScreen.screens.first else { return false }
+        let screens = NSScreen.screens.map { screen in
+            let frame = screen.frame
+            return CGRect(x:frame.minX,y:main.frame.maxY-frame.maxY,width:frame.width,height:frame.height)
+        }
+        guard let current = screens.first(where:{ $0.contains(cursor) }) else { return false }
+        let distance = direction == .left || direction == .up ? -step : step
+        let desired = CGPoint(x:cursor.x + (direction.vertical ? 0 : distance),
+                              y:cursor.y + (direction.vertical ? distance : 0))
+        let target = screens.contains(where:{ $0.contains(desired) }) ? desired :
+            direction.pointerDestination(from:cursor,in:current,step:step)
+        return target == cursor || postMove(to:target)
+    }
+
+    fileprivate static func postMove(to point:CGPoint) -> Bool {
+        // A warp updates the position without notifying the hovered app.
+        // Send only a movement event so hover and cursor shape can refresh.
+        guard let event = CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,
+                                  mouseCursorPosition:point,mouseButton:.left) else { return false }
+        event.flags = []
+        event.post(tap:.cghidEventTap)
+        return true
+    }
+}
+
 /// The remote operates the focused slide show, never the document behind it.
 /// Bind key events to the original document so Escape cannot follow a tab switch.
 @MainActor struct SlideShowWindow {
@@ -108,6 +156,7 @@ import ApplicationServices
     private let window:AXUIElement
     // Only in memory. Validate both the player and its enclosing page.
     private let slideSurface:AXUIElement?
+    private var browserTab:AXUIElement? = nil
     private let frames:[WebFrame]
     private struct WebFrame {
         let element:AXUIElement
@@ -153,6 +202,7 @@ import ApplicationServices
         self.pid=pid
         self.bundle=bundle
         window=win
+
     }
 
     // In Codex the focused root group has no presentation marker. The
@@ -297,6 +347,151 @@ import ApplicationServices
               abs(view.minY-bounds.minY)<=32,abs(view.maxY-bounds.maxY)<=12 else { return false }
         return AXRead.value(window,"AXFullScreen") as? Bool == true ||
                AXRead.value(document,"AXFullScreen") as? Bool == true
+    }
+
+    func samePresentation(as other:Self?) -> Bool {
+        guard let other, AXRead.same(window,other.window) else { return false }
+        return frames.elementsEqual(other.frames) { a,b in
+            AXRead.same(a.element,b.element) && a.url == b.url
+        }
+    }
+
+    func rememberingTab() -> Self {
+        var snapshot = self
+        if ChatTarget.browsers.contains(bundle) {
+            snapshot.browserTab = Self.browserTabs(in:window).first { tab in
+                AXRead.value(tab,kAXSelectedAttribute) as? Bool == true ||
+                    AXRead.value(tab,kAXValueAttribute) as? Bool == true
+            }
+        }
+        return snapshot
+    }
+
+    private static func browserTabs(in window:AXUIElement) -> [AXUIElement] {
+        func find(in node:AXUIElement, depth:Int) -> [AXUIElement] {
+            guard depth < 5, AXRead.str(node,kAXRoleAttribute) != "AXWebArea" else { return [] }
+            if AXRead.str(node,kAXRoleAttribute) == kAXTabGroupRole,
+               let tabs = AXRead.value(node,kAXTabsAttribute) as? [AXUIElement], !tabs.isEmpty {
+                return tabs
+            }
+            return AXRead.children(node).prefix(32).flatMap { find(in:$0,depth:depth+1) }
+        }
+        return find(in:window,depth:0)
+    }
+
+    private static func windows(of app:NSRunningApplication) -> [AXUIElement] {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root,0.15)
+        return (AXRead.value(root,kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
+            AXRead.str($0,kAXRoleAttribute) == kAXWindowRole &&
+            AXRead.value($0,kAXModalAttribute) as? Bool != true &&
+            ![kAXDialogSubrole,kAXSystemDialogSubrole].contains(AXRead.str($0,kAXSubroleAttribute))
+        }
+    }
+
+    private static func raise(_ window:AXUIElement, in app:NSRunningApplication) -> Bool {
+        if AXRead.value(window,kAXMinimizedAttribute) as? Bool == true {
+            _ = AXUIElementSetAttributeValue(window,kAXMinimizedAttribute as CFString,kCFBooleanFalse)
+        }
+        let activated = app.activate(options:[])
+        let raised = AXUIElementPerformAction(window,kAXRaiseAction as CFString) == .success
+        return activated || raised
+    }
+
+    func returnToPresentation() -> Bool {
+        guard AXIsProcessTrusted(),
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier:bundle).first(where:{
+                  $0.processIdentifier == pid && !$0.isTerminated
+              }),
+              let original = Self.windows(of:app).first(where:{ AXRead.same($0,window) }) else { return false }
+        if bundle == Self.powerPoint {
+            guard Self.powerPointShow(original) else { return false }
+        } else if let browserTab {
+            guard let sameTab = Self.browserTabs(in:original).first(where:{ AXRead.same($0,browserTab) }) else { return false }
+            if let url = AXRead.pageURL(sameTab,window:original), url != frames.last?.url { return false }
+            guard AXRead.value(sameTab,kAXSelectedAttribute) as? Bool == true ||
+                  AXUIElementPerformAction(sameTab,kAXPressAction as CFString) == .success else { return false }
+        } else {
+            guard let page = frames.last, AXRead.inside(page.element,original),
+                  AXRead.pageURL(page.element,window:original) == page.url else { return false }
+        }
+        return Self.raise(original,in:app)
+    }
+
+    static func isPowerPoint(_ bundle:String?) -> Bool { bundle == powerPoint }
+
+    private static func powerPointPlayControl(in window:AXUIElement) -> (button:AXUIElement, frame:CGRect)? {
+        guard AXRead.str(window,kAXRoleAttribute) == kAXWindowRole,
+              AXRead.str(window,kAXSubroleAttribute) == kAXStandardWindowSubrole,
+              AXRead.value(window,kAXModalAttribute) as? Bool != true,
+              AXRead.value(window,kAXMinimizedAttribute) as? Bool != true,
+              let bounds = AXRead.frame(window), !powerPointShow(window) else { return nil }
+        func named(_ node:AXUIElement, _ names:Set<String>) -> Bool {
+            [kAXTitleAttribute,kAXDescriptionAttribute].contains { key in
+                names.contains(AXRead.str(node,key).trimmingCharacters(in:.whitespaces).lowercased())
+            }
+        }
+        let bars = AXRead.children(window).filter { named($0,["状态栏","狀態列","status bar"]) }
+        guard bars.count == 1, let statusBar = bars.first else { return nil }
+        let buttons = AXRead.children(statusBar).filter {
+            [kAXRadioButtonRole,kAXButtonRole].contains(AXRead.str($0,kAXRoleAttribute)) &&
+            AXRead.value($0,kAXEnabledAttribute) as? Bool != false &&
+            named($0,["幻灯片放映","投影片放映","投影片放映模式","slide show","slide show view"])
+        }
+        guard buttons.count == 1, let button = buttons.first,
+              let frame = AXRead.frame(button), frame.width <= 90, frame.height <= 72 else { return nil }
+        let point = CGPoint(x:frame.midX,y:frame.midY)
+        guard bounds.contains(point), point.y >= bounds.maxY-92,
+              let hit = RingWindow.hit(AXUIElementCreateSystemWide(),point), AXRead.inside(hit,button) else { return nil }
+        return (button,frame)
+    }
+
+    static func powerPointPlayPoint(in window:AXUIElement) -> CGPoint? {
+        guard let control = powerPointPlayControl(in:window) else { return nil }
+        return CGPoint(x:control.frame.midX,y:control.frame.midY)
+    }
+
+    static func powerPointPlayButton(pid:pid_t, at point:CGPoint) -> AXUIElement? {
+        guard AXIsProcessTrusted(), let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == pid, isPowerPoint(front.bundleIdentifier) else { return nil }
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root,0.15)
+        guard let window = AXRead.node(root,kAXFocusedWindowAttribute),
+              let control = powerPointPlayControl(in:window), control.frame.contains(point),
+              let hit = RingWindow.hit(AXUIElementCreateSystemWide(),point), AXRead.inside(hit,control.button),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              AXRead.same(AXRead.node(root,kAXFocusedWindowAttribute),window) else { return nil }
+        return control.button
+    }
+
+    static func pointToPowerPointPlay(pid:pid_t) -> Bool {
+        guard AXIsProcessTrusted(),
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == pid, isPowerPoint(front.bundleIdentifier),
+              !CGEventSource.buttonState(.combinedSessionState,button:.left),
+              !CGEventSource.buttonState(.combinedSessionState,button:.right) else { return false }
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root,0.15)
+        guard let window = AXRead.node(root,kAXFocusedWindowAttribute),
+              let point = powerPointPlayPoint(in:window),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              AXRead.same(AXRead.node(root,kAXFocusedWindowAttribute),window) else { return false }
+        return DesktopPointer.postMove(to:point)
+    }
+
+    static func returnToOpenPowerPoint() -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier:powerPoint)
+            .filter { $0.isFinishedLaunching && !$0.isTerminated }
+        for app in apps {
+            let windows = windows(of:app)
+            let chosen = windows.first(where:powerPointShow) ?? windows.first {
+                AXRead.str($0,kAXSubroleAttribute) == kAXStandardWindowSubrole &&
+                !AXRead.str($0,kAXTitleAttribute).isEmpty
+            }
+            if let chosen, raise(chosen,in:app) { return true }
+        }
+        return false
     }
 
     func current() -> Bool {

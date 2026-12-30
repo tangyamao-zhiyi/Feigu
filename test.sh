@@ -4,6 +4,8 @@ cd "$(dirname "$0")"
 mkdir -p .build
 swiftc -O -module-cache-path "$PWD/.build/cache" Sources/ATVV/*.swift Sources/Core/*.swift Sources/App/CenterKeyHID.swift Tests/BlackKeyTests.swift Tests/RecordingTests.swift Tests/main.swift -o .build/check
 .build/check "$@"
+swiftc -parse-as-library -module-cache-path "$PWD/.build/cache" Sources/App/QuickScreenshot.swift Tests/Screenshot/main.swift -o .build/check-screenshot
+.build/check-screenshot
 swiftc -module-cache-path "$PWD/.build/cache" Sources/ATVV/*.swift Sources/Core/*.swift Sources/App/{ChatDelivery,RingWindow,RemoteWindowActions}.swift Tests/Delivery/SimulatedUI.swift -o .build/check-delivery
 .build/check-delivery --setup
 .build/check-delivery --followup

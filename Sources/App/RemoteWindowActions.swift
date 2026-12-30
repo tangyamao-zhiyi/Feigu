@@ -6,6 +6,7 @@ import ApplicationServices
 @MainActor struct RemoteQuitApplication {
     private let app:NSRunningApplication
     private let pid:pid_t
+    private let originalWindow:AXUIElement?
     var name:String { app.localizedName ?? "当前应用" }
 
     private static func eligible(_ app:NSRunningApplication) -> Bool {
@@ -29,6 +30,7 @@ import ApplicationServices
         guard let front=NSWorkspace.shared.frontmostApplication, Self.eligible(front) else { return nil }
         app=front
         pid=front.processIdentifier
+        originalWindow=AXRead.node(AXUIElementCreateApplication(pid),kAXFocusedWindowAttribute)
     }
     func requestQuit() -> Bool {
         guard let front=NSWorkspace.shared.frontmostApplication, front.processIdentifier==pid,
@@ -38,6 +40,26 @@ import ApplicationServices
               NSWorkspace.shared.frontmostApplication?.isEqual(app)==true else { return false }
         // The target may show a save prompt or decline. Never retry or force quit.
         return app.terminate()
+    }
+
+    /// The user can return to this exact running instance. Hiding preserves
+    /// its open windows, editing state, and any unsaved work.
+    func hideTemporarily() -> Bool {
+        guard let front=NSWorkspace.shared.frontmostApplication, front.isEqual(app),
+              Self.eligible(front),
+              !CGEventSource.buttonState(.combinedSessionState,button:.left),
+              !CGEventSource.buttonState(.combinedSessionState,button:.right),
+              NSWorkspace.shared.frontmostApplication?.isEqual(app) == true else { return false }
+        return app.hide()
+    }
+
+    func restoreHidden() -> Bool {
+        guard AXIsProcessTrusted(), !app.isTerminated, app.isFinishedLaunching else { return false }
+        if app.isHidden { _ = app.unhide() }
+        let activated = app.activate(options:[])
+        guard let originalWindow, AXRead.str(originalWindow,kAXRoleAttribute) == kAXWindowRole else { return activated }
+        let raised = AXUIElementPerformAction(originalWindow,kAXRaiseAction as CFString) == .success
+        return activated || raised
     }
 }
 

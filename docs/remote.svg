@@ -56,4 +56,6 @@
   <use href="#small" x="543" y="859"/><use href="#small" x="657" y="859"/>
   <rect x="595" y="857" width="10" height="4" rx="2" fill="#445463"/>
   <path class="symbol" style="stroke-width:2.7" d="M537 850a11 11 0 1 0 12 0m-6-4v13m115-6v-5h-12v22h12v-5m-6-6h17l-5-5m5 5-5 5"/>
-<circle cx="600" cy="963" r="4.5" fill="#c8d3dd"/></svg>
+<circle cx="600" cy="963" r="4.5" fill="#c8d3dd"/><circle cx="723" cy="503" r="17" stroke="#c5d5e7" fill="#fff" stroke-width="1.4"/>
+<path d="M717 499h12m-6-6v12m-6 5h12" stroke="#17283d" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import IOKit.hid
 
 private func testGuideLayout() {
@@ -33,10 +34,10 @@ private func testGuidePlayback() {
         defer { guide.tick() }
         return guide.button
     }
-    check(sequence == GuideButton.allCases && guide.button == .black,"guide covers all ten keys and loops")
-    check(GuidePlayback.interval * sequence.count == .seconds(40),"ten guide screens take 40 seconds")
+    check(sequence == GuideButton.allCases && guide.button == .black,"guide covers all eleven controls and loops")
+    check(GuidePlayback.interval * sequence.count == .seconds(44),"eleven guide screens take 44 seconds")
     guide.move(-1)
-    check(guide.button == .source && guide.playing,"back arrow wraps without pausing playback")
+    check(guide.button == .volume && guide.playing,"back arrow wraps without pausing playback")
     guide.select(.home)
     guide.tick()
     check(guide.button == .back && guide.playing,"manual preview continues automatically")
@@ -61,6 +62,7 @@ private func testGuidePlayback() {
 
 func testBlackKey() {
     testRing()
+    testMissionControlNavigation()
     testGuideLayout()
     testGuidePlayback()
     testBottomKeys()
@@ -294,6 +296,172 @@ func testBlackKey() {
     check(gesture.progress(m) == .current && gesture.progress(m) == nil,"8 kHz hold threshold fires once")
 }
 
+private func testMissionControlNavigation() {
+    let bounds = CGRect(x:100,y:100,width:200,height:200)
+    let pointer = CGPoint(x:180,y:190)
+    check(RingDirection.up.pointerDestination(from:pointer,in:bounds,step:34)==CGPoint(x:180,y:156) &&
+          RingDirection.down.pointerDestination(from:pointer,in:bounds,step:34)==CGPoint(x:180,y:224) &&
+          RingDirection.left.pointerDestination(from:pointer,in:bounds,step:34)==CGPoint(x:146,y:190) &&
+          RingDirection.right.pointerDestination(from:pointer,in:bounds,step:34)==CGPoint(x:214,y:190),
+          "the chat pointer moves along all four axes in screen coordinates")
+    check(RingDirection.right.pointerDestination(from:CGPoint(x:290,y:180),in:bounds,step:34)==CGPoint(x:298,y:180),
+          "the chat pointer stays inside the original window")
+    check(RingDirection.right.pointerDestination(from:CGPoint(x:298,y:180),in:bounds,step:64)==CGPoint(x:298,y:180),
+          "a held pointer against the right edge does not jump to the center")
+    let original = CGRect(x:16,y:30,width:1400,height:900)
+    let proxy = CGRect(x:17,y:32,width:520,height:334)
+    let anotherWindow = CGRect(x:604,y:32,width:520,height:334)
+    let identifier = "com.example.app.space.2"
+    check(MissionControlNavigation.sameThumbnail(identifier:identifier,title:"Document",bounds:original,
+                                                 otherIdentifier:identifier,otherTitle:"Document",otherBounds:proxy),
+          "two system representations of the same thumbnail count as one")
+    check(!MissionControlNavigation.sameThumbnail(identifier:identifier,title:"Document",bounds:original,
+                                                  otherIdentifier:identifier,otherTitle:"Document",otherBounds:anotherWindow),
+          "same-title windows of the same app remain separate selections")
+    let layout = [CGRect(x:10,y:20,width:740,height:440),
+                  CGRect(x:460,y:470,width:170,height:100),
+                  CGRect(x:840,y:300,width:200,height:100)]
+    check(MissionControlNavigation.next(.left,from:2,in:layout.map(MissionControlNavigation.anchor),frames:layout)==0,
+          "left chooses a large window overlapping the same row rather than the offset lower window")
+    // A large browser ends just above the active editor. The much smaller
+    // Finder window starts lower but its bottom is farther from the editor.
+    let desktop = [CGRect(x:558,y:602,width:920,height:532),
+                   CGRect(x:19,y:56,width:921,height:532),
+                   CGRect(x:1180,y:233,width:330,height:157),
+                   CGRect(x:19,y:1150,width:576,height:323),
+                   CGRect(x:1892,y:383,width:921,height:532)]
+    func move(_ direction:RingDirection, _ current:Int?, _ frames:[CGRect]) -> Int? {
+        MissionControlNavigation.next(direction,from:current,in:frames.map(MissionControlNavigation.anchor),frames:frames)
+    }
+    for scale:CGFloat in [0.65,1,1.5] {
+        let frames = desktop.map { $0.applying(CGAffineTransform(scaleX:scale,y:scale)).offsetBy(dx:-2000,dy:120) }
+        check(move(.up,0,frames)==1 && move(.left,0,frames)==1,
+              "an adjacent upper-left browser wins over the smaller, farther Finder and the lower slide deck")
+        check(move(.up,nil,frames)==1 && move(.left,nil,frames)==1,
+              "with no native selection, Up and Left start at the upper-left instead of the opposite edge")
+        check(move(.down,1,frames)==0 && move(.down,0,frames)==3 && move(.right,1,frames)==2,
+              "the editor, lower slides and upper Finder remain reachable")
+    }
+    // Bottom right of a crowded overview. AX can report the original window
+    // size while the origin is already at the scaled thumbnail position.
+    let store = CGRect(x:1214,y:1040,width:324,height:198)
+    let browser = CGRect(x:2048,y:1045,width:492,height:404)
+    let editor = CGRect(x:1548,y:627,width:698,height:403)
+    let slides = CGRect(x:1336,y:1252,width:435,height:246)
+    let settings = CGRect(x:1787,y:1182,width:205,height:317)
+    let panel = CGRect(x:1910,y:1051,width:138,height:108)
+    for factor:CGFloat in [1,1.1,1.5,2,3.67] {
+        let boxes = [store,browser,editor,slides,settings,panel].map {
+            CGRect(origin:$0.origin,size:CGSize(width:$0.width*factor,height:$0.height*factor))
+        }
+        let corner = Array(boxes.prefix(3))
+        check(move(.down,2,corner)==1 && move(.right,0,corner)==1,
+              "a diagonal neighbour cannot block the browser below the editor or right of the store (x\(factor))")
+        let right = move(.right,0,boxes)
+        check(move(.down,2,boxes)==1 && move(.right,4,boxes)==1 && move(.right,5,boxes)==1 &&
+              (right==1 || right.flatMap { move(.right,$0,boxes) }==1),
+              "the lower-right browser stays within two right taps without detouring to the slides (x\(factor))")
+    }
+    let mixed = [store,browser,editor,slides,settings,panel,CGRect(x:1815,y:500,width:228,height:407)]
+    check(move(.down,2,mixed)==1 && move(.down,4,Array(mixed.reversed()))==5 && move(.up,1,mixed)==2,
+          "an oversize calculator above the editor cannot obstruct movement below it in either AX order")
+    let narrow = [CGRect(x:0,y:0,width:400,height:200),CGRect(x:420,y:20,width:55,height:93),
+                  CGRect(x:500,y:0,width:780,height:480)]
+    check(move(.right,0,narrow)==1 && move(.right,1,narrow)==2,
+          "a small window directly in the path remains selectable before a larger window")
+    let displays = [CGRect(x:0,y:25,width:2560,height:1485),CGRect(x:-1440,y:0,width:1440,height:900)]
+    let edge = CGRect(x:-200,y:720,width:800,height:400)
+    check(MissionControlNavigation.visibleThumbnail(edge,on:displays)==CGRect(x:-200,y:720,width:200,height:100)
+          && MissionControlNavigation.visibleThumbnail(browser,on:displays)==browser,
+          "only oversized frames are fitted to the display containing their origin")
+    // Two different Chrome windows flank the editor. In a live 26-entry
+    // overview a Finder entry began 246 pt across and 18 pt into the editor.
+    // Use the actual geometry, without any document titles or window handles.
+    let measured = [
+        CGRect(x:1199,y:377,width:680,height:393), // upper browser
+        CGRect(x:2052,y:676,width:479,height:393), // right browser
+        CGRect(x:1180,y:787,width:680,height:393), // editor
+        CGRect(x:1476,y:242,width:244,height:116), // visible Finder
+        CGRect(x:1903,y:431,width:237,height:229), // visible Finder
+        CGRect(x:2153,y:1085,width:314,height:192),
+        CGRect(x:1497,y:1196,width:425,height:239),
+        CGRect(x:1937,y:1210,width:200,height:286),
+        CGRect(x:734,y:729,width:425,height:239),
+        CGRect(x:1426,y:805,width:1116,height:693)
+    ]
+    let ids = ["x.space.4","finder.space.4","finder.space.5"] +
+        ["chrome","chrome","codex","finder","finder","store","slides","settings","slides"].map { $0+".space.1" }
+    let all = [CGRect(x:18,y:79,width:1396,height:754),measured[9],
+               CGRect(x:628,y:609,width:1669,height:853)] + measured.prefix(9)
+    func visible(_ names:[String], _ selected:Int?, _ count:Int, _ owner:String? = nil) -> [Int] {
+        MissionControlNavigation.visibleIndices(names,selected:selected,count:count,activeOwner:owner)
+    }
+    let current = visible(ids,2,3)
+    check(current == Array(3..<ids.count),"the selected third desktop is space 1, regardless of ID or frame order")
+    let onScreen = current.map { all[$0] }
+    check(move(.down,0,onScreen)==2 && move(.left,1,onScreen)==2,
+          "both browsers lead to the editor instead of a Finder marker in its content")
+    check(move(.up,2,onScreen)==0 && move(.right,2,onScreen)==1,
+          "the editor reaches the two visible browser windows in their respective directions")
+    check(move(.up,0,onScreen)==3 && move(.right,0,onScreen)==4,
+          "both visible Finder thumbnails remain selectable")
+    check(visible(ids,0,3)==[0,1] && visible(ids,1,3)==[2],
+          "a desktop with a single real Finder window is selectable even when other desktops have more windows")
+    let repeated = ["chrome.space.4","chrome.space.1"]
+    check(visible(repeated,0,2)==[0] && visible(repeated,1,2)==[1] &&
+          !MissionControlNavigation.sameThumbnail(identifier:repeated[0],title:"Tab",bounds:original,
+              otherIdentifier:repeated[1],otherTitle:"Tab",otherBounds:original),
+          "a fresh confirmation cannot match an identical browser title and location on a different desktop")
+    check(visible(["app.space.91","x.space.91","app.space.2"],1,2)==[2],
+          "the selected desktop follows the system list, independent of numbering")
+    check(visible(["old.space.4","editor.space.1"],2,3,"editor")==[1] &&
+          visible(["x.space.4","editor.space.1","y.space.4"],nil,3,"editor")==[1],
+          "an unambiguous active owner identifies the desktop with empty or interleaved groups")
+    check(visible(["x.space.4","x.space.1"],2,3,"x").isEmpty &&
+          visible(["x.space.4","x.space.1"],nil,2).isEmpty,
+          "ambiguous desktop IDs never select a different desktop by guessing")
+    check(visible(["a","b"],nil,0)==[0,1] && visible(["a.space.7","b.space.7"],nil,0)==[0,1],
+          "single-desktop and legacy grouped layouts keep their windows")
+    check(MissionControlNavigation.uniqueHover(at:CGPoint(x:1500,y:840),in:onScreen)==2 &&
+          MissionControlNavigation.uniqueHover(at:CGPoint(x:1500,y:840),in:measured)==nil &&
+          MissionControlNavigation.uniqueHover(at:CGPoint(x:10,y:10),in:onScreen)==nil,
+          "when AX hits a hidden desktop, only one visible thumbnail can become the navigation origin")
+    check(MissionControlNavigation.windowTitle("Example - Google Chrome",browserBundle:"com.google.Chrome")=="Example" &&
+          MissionControlNavigation.windowTitle("Example - Google Chrome",browserBundle:"com.openai.codex")=="Example - Google Chrome",
+          "browser window title fallback removes only its own browser suffix")
+    check(RingDirection.left.pointerRepeatStep(elapsed:0.4)>RingDirection.right.pointerRepeatStep(elapsed:0.4) &&
+          RingDirection.right.pointerRepeatStep(elapsed:0.4)==48,
+          "left pointer hold is faster while right keeps its existing speed")
+    let first = MissionControlNavigation.anchor(in:CGRect(x:16,y:30,width:1400,height:900))
+    let samePosition = MissionControlNavigation.anchor(in:CGRect(x:16,y:30,width:900,height:500))
+    check(first == samePosition,"large AX window sizes do not move the thumbnail anchor")
+    let marker = CGRect(x:920,y:500,width:94,height:66)
+    let ownBundle = "local.aivoiceremote.capture"
+    func isInternal(_ identifier:String,_ title:String,_ bounds:CGRect) -> Bool {
+        MissionControlNavigation.isInternalThumbnail(identifier:identifier,title:title,bounds:bounds,
+                                                      ownBundle:ownBundle,ownWindowTitle:"飞咕 · Test",overlayBounds:marker)
+    }
+    check(isInternal(ownBundle+".space.2","",marker) &&
+          isInternal("",MissionControlNavigation.selectionOverlayID,marker) &&
+          isInternal("","",marker),
+          "the named marker, its anonymous fixed-position proxy and other Feigu panels cannot be selected")
+    check(!isInternal(ownBundle+".space.2","飞咕 · Test",bounds) &&
+          !isInternal("com.google.Chrome.space.2","New Tab",marker) &&
+          !isInternal("","",marker.offsetBy(dx:30,dy:0)),
+          "Feigu's main window and neighboring real windows remain selectable")
+    let points = [CGPoint(x:30,y:40),CGPoint(x:320,y:65),CGPoint(x:55,y:300),CGPoint(x:340,y:320)]
+    check(MissionControlNavigation.next(.right,from:0,in:points)==1 &&
+          MissionControlNavigation.next(.left,from:3,in:points)==2,
+          "Mission Control moves horizontally between adjacent windows")
+    check(MissionControlNavigation.next(.down,from:0,in:points)==2 &&
+          MissionControlNavigation.next(.up,from:3,in:points)==1,
+          "Mission Control moves vertically between adjacent windows")
+    check(MissionControlNavigation.next(.up,from:0,in:points)==0 &&
+          MissionControlNavigation.next(.down,from:3,in:points)==3 &&
+          MissionControlNavigation.next(.right,from:nil,in:[]) == nil,
+          "vertical navigation stays at the edge and handles an empty overview")
+}
+
 private func testRing() {
     let codes:[UInt8] = [3,4,5,6]
     for (index,direction) in [RingDirection.up,.down,.left,.right].enumerated() {
@@ -308,7 +476,17 @@ private func testRing() {
         check(element.menuElement(1,usage:usage,id:2) == nil &&
               element.menuElement(1,usage:usage,id:1) == .ringDown(direction) &&
               element.menuElement(1,usage:usage,id:1) == nil &&
+              element.accept(id:2,data:[0,0,0]) == nil &&
               element.menuElement(0,usage:usage,id:1) == .ringUp,"decoded-only Consumer \(direction) produces one edge pair")
+        var interleaved = CenterReport()
+        check(interleaved.accept(id:1,data:[1,code,0]) == .ringDown(direction) &&
+              interleaved.accept(id:2,data:[2,0,0,0]) == nil &&
+              interleaved.accept(id:2,data:[0,0]) == nil &&
+              interleaved.accept(id:1,data:[1,0,code]) == nil &&
+              interleaved.accept(id:2,data:[2,0,0]) == nil &&
+              interleaved.accept(id:1,data:[1,0,0]) == .ringUp &&
+              interleaved.accept(id:1,data:[1,0,0]) == nil,
+              "neutral report 2 never releases a held report 1 direction \(direction)")
         check(parser.accept(id:1,data:[1,code,0]) == .ringDown(direction) &&
               parser.accept(id:1,data:[1,0,code]) == nil &&
               parser.accept(id:1,data:[1,0,0]) == .ringUp &&
@@ -327,6 +505,14 @@ private func testRing() {
     }
     var parser = CenterReport()
     var elements = CenterReport()
+    for report:[UInt8] in [[2,0xe2,0,0],[0x41,0],[2,0,0,1],[0],[0,0,0,0]] {
+        var mixed = CenterReport()
+        check(mixed.accept(id:1,data:[1,5,0]) == .ringDown(.left) &&
+              mixed.accept(id:2,data:report) == .ringCancelled &&
+              mixed.accept(id:1,data:[1,7,0]) == nil &&
+              mixed.accept(id:1,data:[1,0,0]) == nil,
+              "another button or invalid consumer packet cancels a hold without submitting")
+    }
     check(elements.menuElement(1,usage:0x42,id:1) == .ringDown(.up) &&
           elements.menuElement(1,usage:0x41,id:1) == .ringCancelled &&
           elements.menuElement(0,usage:0x42,id:1) == nil &&
@@ -418,9 +604,9 @@ private func testAppKeys() {
           key(0,1.21) == nil, "Netflix activates only once after an isolated short press")
     check(key(14,1.3) != .shortcut(.youtube) && key(0,1.45) == nil &&
           key(0,2,14) == nil && key(0,2.2) == .shortcut(.youtube), "YouTube cooldown and second array slot")
-    check(key(14,3) == nil && key(0,5) == .ignoredShortcut(.youtube) &&
+    check(key(14,3) == nil && key(0,5) == .shortcutHeld(.youtube) &&
           key(15,6) == nil && key(0,6.01) == .ignoredShortcut(.netflix),
-          "long and bouncing app key presses are ignored")
+          "a YouTube hold is distinct from quick or bouncing app key taps")
     check(key(15,7) == nil && key(7,7.1) == .cancel && key(7,7.2) == nil && key(0,7.3) == nil,
           "a shortcut followed by a held center cannot confirm a draft")
     check(key(7,8) == .down && key(14,8.1) == .cancel && key(0,8.2) == nil,
@@ -431,18 +617,18 @@ private func testAppKeys() {
           key(7,12) == .down && key(0,12.75) == .up &&
           !RemoteAudioManager.centerTapSeconds.contains(0.75),
           "a slower Netflix release can switch without relaxing white confirmation timing")
-    check(key(10,13) == nil && key(10,13.1) == nil && key(0,13.2) == .shortcut(.home) &&
+    check(key(10,13) == .homeDown && key(10,13.1) == nil && key(0,13.2) == .shortcut(.home) &&
           key(0,13.21) == nil, "A0 Home triggers exactly once on a complete release")
-    check(key(10,13.3) == .other && key(0,13.4) == nil &&
-          key(0,14,10) == nil && key(0,14.2) == .shortcut(.home),
-          "Home ignores bounce and accepts a fresh tap in either array slot")
-    check(key(10,15) == nil && key(0,16.2) == .ignoredShortcut(.home) &&
-          key(10,17) == nil && key(0,17.01) == .ignoredShortcut(.home),
-          "Home ignores long holds and noisy pulses")
-    check(key(10,18) == nil && key(10,18.1,7) == .cancel && key(7,18.2) == nil &&
+    check(key(10,13.215) == nil && key(0,13.23) == nil &&
+          key(0,13.3,10) == .homeDown && key(0,13.4) == .shortcut(.home),
+          "Home ignores bounce but accepts the second tap in the other slot")
+    check(key(10,15) == .homeDown && key(0,16.2) == .shortcutHeld(.home) &&
+          key(10,17) == .homeDown && key(0,17.01) == .ignoredShortcut(.home),
+          "Home distinguishes the pointer toggle from short or noisy taps")
+    check(key(10,18) == .homeDown && key(10,18.1,7) == .cancel && key(7,18.2) == nil &&
           key(0,18.3) == nil && key(11,19) == .backDown && key(10,19.1) == .backCancelled &&
           key(0,19.2) == nil, "Home mixed with white or back cannot confirm, undo or switch")
-    check(key(10,20) == nil && p.accept(id:1,data:[0,0],at:20.2) == .cancel &&
+    check(key(10,20) == .homeDown && p.accept(id:1,data:[0,0],at:20.2) == .cancel &&
           key(0,20.3) == nil && key(17,21) == .bottomDown(.source) && key(0,21.2) == .bottomUp(.source),
           "Home requires a full release and the source button is independent")
     let apps = [ChatTarget.skyBundle, "com.apple.Terminal", ChatTarget.codexBundle, "com.google.Chrome"]
@@ -601,6 +787,33 @@ private func testCenter0110() {
 }
 
 private func testBottomKeys() {
+    // Inspect the pair locally without posting anything to the user's Mac.
+    for (key,code) in [(MacSoundKey.mute,7),(.louder,0),(.quieter,1)] {
+        guard let (down,up) = key.events() else { check(false,"Mac output key creation"); continue }
+        for (raw,flags) in [(down,0xa00),(up,0xb00)] {
+            let event = NSEvent(cgEvent:raw)
+            check(event?.type == .systemDefined && event?.subtype.rawValue == 8 &&
+                  event?.data1 == ((code << 16) | flags) && event?.data2 == -1,
+                  "\(key) builds a complete system media event")
+        }
+    }
+    check(BottomKey.switchesApp(down:10,up:10.16) &&
+          !BottomKey.switchesApp(down:10,up:10.6) &&
+          !BottomKey.switchesApp(down:10,up:11) &&
+          !BottomKey.switchesApp(down:10,up:.infinity),
+          "source tap switches apps and cannot overlap the quit hold")
+    for key in [VolumeZoom.increase,.decrease] {
+        var parser = CenterReport()
+        func volume(_ first:UInt8,_ second:UInt8=0) -> CenterReport.Edge? {
+            parser.accept(id:1,data:[1,first,second],at:10)
+        }
+        check(volume(key.rawValue) == .zoom(key) && volume(0,key.rawValue)==nil &&
+              volume(0) == .zoomUp && volume(0)==nil,
+              "volume zoom emits only one complete press and release")
+        check(volume(key.rawValue) == .zoom(key) && volume(key.rawValue,7) == .cancel &&
+              volume(7)==nil && volume(0)==nil && volume(7) == .down,
+              "volume and center chords cannot zoom or arm a send")
+    }
     for key in [BottomKey.power, .source] {
         var parser=CenterReport()
         func input(_ a:UInt8,_ b:UInt8=0)->CenterReport.Edge? {

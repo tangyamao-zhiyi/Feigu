@@ -1,6 +1,6 @@
 # Feigu 飞咕 · Google Chromecast Voice Remote for macOS
 
-[中文](README.md) · [English website](https://tangyamao-zhiyi.github.io/Feigu/en/) · [Download 0.3.58 and checksums](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.58)
+[中文](README.md) · [English website](https://tangyamao-zhiyi.github.io/Feigu/en/) · [Download 0.3.83 and checksums](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.83)
 
 Dictate Chinese in ChatGPT, Codex and Doubao, save WAV clips, control slides or use push-to-talk in Skydive. Feigu runs on Apple silicon. Choose **English** or **中文** at the top of the app. The language selector changes Feigu’s interface. Speech recognition uses the on-device Chinese model.
 
@@ -13,7 +13,7 @@ Look for **Google Chromecast Voice Remote G9N9N**. Ask the seller for a photo of
 Recording requires macOS 13 or later. Daily mode and dictation require macOS 26 or later. Install a local Chinese speech model before dictating.
 
 > [!IMPORTANT]
-> The [Apple silicon installer](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.58/Feigu-0.3.58-macOS-arm64.pkg) is a development build with **no Developer ID installer signature or Apple notarization**. It installs both the app and the system-wide FeiguMic audio plug-in with administrator approval. End calls, stop recordings, save work and quit older copies first. Compare the SHA-256 checksum against the release. If macOS blocks installation, keep security protections enabled. You can also build the app alone.
+> The [Apple silicon installer](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.83/Feigu-0.3.83-macOS-arm64.pkg) is a development build with **no Developer ID installer signature or Apple notarization**. It installs both the app and the system-wide FeiguMic audio plug-in with administrator approval. End calls, stop recordings, save work and quit older copies first. Compare the SHA-256 checksum against the release. If macOS blocks installation, keep security protections enabled. You can also build the app alone.
 
 1. Pair your remote in System Settings → Bluetooth. Launch Feigu (飞咕) from Applications. Choose the language at the top.
 2. Allow Bluetooth and verify the device. For Daily mode, grant Accessibility to the current app in Privacy & Security. Return to Feigu and click Recheck. Choose a writable recording folder.
@@ -24,20 +24,33 @@ ChatGPT web and Codex desktop support drafting while a response is in progress w
 
 ## Daily mode controls
 
-| Key | Tap | Hold |
-| --- | --- | --- |
-| Direction ring | Up/down to scroll. Left/right to move the caret in a draft, change slides during a show or scroll horizontally elsewhere. | Repeat scrolling or caret movement. |
-| White center | Send the current draft, including typed edits. | 2 seconds to begin recording. |
-| Black voice | Send an unchanged, dictation-only draft within 60 seconds. | Dictate at the insertion point. In Skydive voice mode, transmit while held. |
-| Back arrow | Undo one recent dictation segment, otherwise delete one character before the caret. During a slideshow, end the show. | 1 second, then release to minimize a regular window. |
-| Home | Toggle Mission Control. | — |
-| Mute | — | 2 seconds to stop recording and save WAV. |
-| YouTube | Switch between open AI targets. | — |
-| Netflix | Enter, cancel or leave Skydive voice mode. | On the system relay prompt only, hold 2 seconds to allow and remember this remote after checking microphone use. |
-| Power | — | 3 seconds to request unpairing. Confirm in macOS to forget the device. |
-| Input | — | 1 second, then release to ask the front app to quit, including all its windows. |
+[Interactive remote](https://tangyamao-zhiyi.github.io/Feigu/en/#keys) · [Save the PNG](docs/en/feigu-guide.png) · [Editable SVG](docs/en/feigu-guide.svg) · [App preview](docs/en/window.png) · [Pointer mode preview](docs/en/window-wide.png)
 
-Undo applies only to recent, unchanged text in the same chat. Moving the cursor alone preserves the order. Editing, sending, disconnecting or restarting can invalidate history. Back cannot recall a sent message. Use Play or Copy beside a saved recording and keep the source file until it is pasted. For slides, start a PowerPoint slideshow or a supported Codex fullscreen presentation first.
+![All eleven controls in Feigu 0.3.83, with three ways to use Home](docs/en/feigu-guide.png)
+
+| Button | Tap | Hold |
+| --- | --- | --- |
+| Home | Choose a window. **Double-tap to copy a full display.** | Hold 1.2s and release to toggle pointer mode. |
+| Ring | Scroll up/down. Move the caret, scroll horizontally or change slides with left/right. Choose windows or move the pointer in four directions. | Accelerate the pointer until release. In normal mode, repeat scrolling or caret moves. Slides advance one step per press. |
+| White center | Open the selected window, send a focused chat draft or click in pointer mode. | Hold 2s in normal mode to begin recording. |
+| Black voice | Send unchanged dictation within 60s in the same chat. | Dictate at the caret. In Skydive voice mode, transmit while held. |
+| Separate Back arrow | Exit Mission Control or a show. In chat, undo a recent dictation segment or delete one character before the caret. | Hold 1s and release to minimize a regular window. |
+| Side volume + / − | Adjust Mac volume. | Hold 0.6s and release to zoom using macOS Zoom shortcuts if enabled, or a supported app menu. |
+| Mute | Mute or unmute while idle. Tapping during a recording has no effect. | Hold 2s to stop recording and save WAV. |
+| YouTube | Show or minimize Feigu. | Hold 1.2s to return to an open PowerPoint or remembered presentation. |
+| Netflix | Enter, cancel or leave Skydive voice mode. | Only at the relay prompt, hold 2s after checking microphone use to allow and remember this remote. |
+| Input | Switch to the previous app or restore the hidden app. | Hold 1s and release to hide the current app, keeping its windows open. |
+| Power | No action. | Hold 3s and release to request unpairing. Confirm in macOS to forget the remote. |
+
+**Choose a window.** Tap Home and wait for Mission Control. Use the ring to select a window on the current desktop. Check the blue tick or the window name and tap White to open. Back or Home cancels. A split Codex window counts once. Separate Chrome windows remain selectable.
+
+**Copy a screenshot.** With Feigu idle, double-tap Home quickly. Allow Screen Recording when prompted, return to the desired screen and try again. Feigu copies a PNG of the display under the pointer to the clipboard. Paste it with ⌘V. Feigu does not automatically save, paste or send it.
+
+**Move and click.** Hold Home for 1.2s and release. Tap the ring for fine adjustments or hold to accelerate. Release to stop. White clicks at the pointer, including on Dock icons. **A focused chat composer takes priority and White may send its draft.** Move focus out of the composer before using White to click elsewhere.
+
+**Give a presentation.** When Feigu locates PowerPoint’s slideshow button and moves the pointer there, tap White to start. Leave pointer mode to use the ring for slides. Tap Back to end the show. Turn a slide with the ring once in a web or Codex presentation before switching away so Feigu can remember it.
+
+Undo applies only to recent, unchanged text in the same chat. Moving the cursor alone preserves the order. Editing, sending, disconnecting or restarting can invalidate history. Back cannot recall a sent message. Use Play or Copy beside a saved recording and keep the source file until it is pasted.
 
 ## Skydive and privacy
 
@@ -49,7 +62,7 @@ Chinese dictation runs locally. Accessibility is used to check the active app, f
 
 ## Build
 
-On Apple silicon with Swift, Clang, Python 3 and an SDK supporting macOS 26 Speech APIs, run `bash build.sh`. The app is built at `Build/0.3.58/飞咕.app`. Run `bash test.sh` for offline tests and `bash package.sh` to build the full installer. Packaging does not install or notarize it.
+On Apple silicon with Swift, Clang, Python 3 and an SDK supporting macOS 26 Speech APIs, run `bash build.sh`. The app is built at `Build/0.3.83/飞咕.app`. Run `bash test.sh` for offline tests and `bash package.sh` to build the full installer. Packaging does not install or notarize it.
 
 **智医AI · 唐亚貌 (Tang Yamao)** · [tangyamao@gmail.com](mailto:tangyamao@gmail.com) · [Issues](https://github.com/tangyamao-zhiyi/Feigu/issues)
 

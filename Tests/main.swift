@@ -331,6 +331,13 @@ do {
     let secondary=frame.offsetBy(dx:-2560,dy:230)
     check(position(secondary,visible.offsetBy(dx:-2560,dy:230))==beside.offsetBy(dx:-2560,dy:230),
           "Sky alignment follows negative and vertically offset screen coordinates")
+    let cardSize = CGSize(width:440,height:76)
+    for sky in [false,true] {
+        let origin = IndicatorPlacement.origin(screen:frame,visible:visible,size:cardSize,sky:sky,recording:false)
+        let card = CGRect(origin:origin,size:cardSize)
+        check(visible.contains(card) && (!sky || !card.intersects(composer)),
+              "larger remote key feedback stays below the menu bar and clears Sky")
+    }
 }
 
 testBlackKey()

@@ -1,5 +1,37 @@
 import Foundation
 import IOKit.hid
+import AppKit
+import IOKit.hidsystem
+
+/// Send the Mac's output keys as a complete down/up pair. The foreground
+/// player never receives a text key, and macOS owns the volume step and HUD.
+enum MacSoundKey {
+    case mute, louder, quieter
+    private var code:Int {
+        switch self {
+        case .mute: return Int(NX_KEYTYPE_MUTE)
+        case .louder: return Int(NX_KEYTYPE_SOUND_UP)
+        case .quieter: return Int(NX_KEYTYPE_SOUND_DOWN)
+        }
+    }
+    func events() -> (CGEvent,CGEvent)? {
+        func make(_ state:Int) -> CGEvent? {
+            let flags = state << 8
+            return NSEvent.otherEvent(with:.systemDefined,location:.zero,
+                modifierFlags:NSEvent.ModifierFlags(rawValue:UInt(flags)),
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:0,context:nil,
+                subtype:Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),data1:(code << 16) | flags,data2:-1)?.cgEvent
+        }
+        guard let down = make(Int(NX_KEYDOWN)), let up = make(Int(NX_KEYUP)) else { return nil }
+        return (down,up)
+    }
+    func press() -> Bool {
+        guard AXIsProcessTrusted(), let (down,up) = events() else { return false }
+        down.post(tap:.cghidEventTap)
+        up.post(tap:.cghidEventTap)
+        return true
+    }
+}
 
 // IOHIDManager is scheduled exclusively on the main run loop. Only the
 // Chromecast is matched, before opening. No global event tap or key logging.

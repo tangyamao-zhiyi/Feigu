@@ -46,13 +46,21 @@ enum BottomKey:UInt8 {
     case power=0x01, source=0x11
     var minimum:Double { self == .power ? 3 : 1 }
     var label:String { self == .power ? "电源键" : "信号源键" }
+    static func switchesApp(down:Double, up:Double) -> Bool {
+        down.isFinite && up.isFinite && up >= down+0.025 && up <= down+0.45
+    }
     func accepts(down:Double, up:Double) -> Bool {
         down.isFinite && up.isFinite && up >= down+minimum && up <= down+8
     }
 }
 
+/// A0 report 1 maps 0x0C/0x0D to Consumer Volume Increment/Decrement.
+enum VolumeZoom:UInt8 {
+    case increase = 0x0c, decrease = 0x0d
+}
+
 enum GuideButton:Int,CaseIterable {
-    case black, white, ring, home, back, mute, netflix, youtube, power, source
+    case black, white, ring, home, back, mute, netflix, youtube, power, source, volume
     init?(edge:CenterReport.Edge) {
         switch edge {
         case .down: self = .white
@@ -61,9 +69,10 @@ enum GuideButton:Int,CaseIterable {
         case .muteDown: self = .mute
         case .bottomDown(.power): self = .power
         case .bottomDown(.source): self = .source
-        case .shortcut(.home): self = .home
+        case .zoom: self = .volume
+        case .homeDown, .shortcut(.home), .shortcutHeld(.home): self = .home
         case .shortcut(.netflix), .netflixHeld: self = .netflix
-        case .shortcut(.youtube): self = .youtube
+        case .shortcut(.youtube), .shortcutHeld(.youtube): self = .youtube
         default: return nil
         }
     }
@@ -146,9 +155,10 @@ struct CenterReport {
     enum Edge:Equatable {
         case down, up, quickUp, muteDown, muteUp, cancel, other, shortcut(RemoteShortcut), ignoredShortcut(RemoteShortcut)
         case backDown, backUp, backCancelled
-        case netflixHeld(since:Double)
+        case homeDown, netflixHeld(since:Double), shortcutHeld(RemoteShortcut)
         case bottomDown(BottomKey), bottomUp(BottomKey)
         case ringDown(RingDirection), ringUp, ringCancelled
+        case zoom(VolumeZoom), zoomUp
         var isBottomRelease:Bool { if case .bottomUp = self {return true};return false }
         var isCenterUp:Bool { self == .up || self == .quickUp }
     }
@@ -162,6 +172,7 @@ struct CenterReport {
     private var waitForArrayRelease = false
     private var backHeld = false
     private var bottomHeld:BottomKey?
+    private var volumeHeld:VolumeZoom?
     private var ringHeld:RingDirection?
     private var menuKeys = Set<UInt32>()
     // Consumer Menu Up...Right are usages 0x42...0x45, not array slot
@@ -197,6 +208,7 @@ struct CenterReport {
     }
     private var pendingShortcut:(key:RemoteShortcut, down:Double)?
     private var nextShortcut = 0.0
+    private var nextHome = 0.0
     // A few HID stacks only expose the decoded Menu Pick element.
     // Never let an element release complete a raw press or vice versa.
     mutating func menuPick(_ value:Int,id:UInt32 = 2) -> Edge? {
@@ -247,6 +259,14 @@ struct CenterReport {
             menuKeys.removeAll()
             rawIDs.insert(1)
         }
+        if let held = volumeHeld {
+            let keys = array ? data.dropFirst().filter { $0 != 0 } : []
+            if array && keys == [held.rawValue] { return nil }
+            volumeHeld = nil
+            if array && keys.isEmpty { return .zoomUp }
+            waitForArrayRelease = true
+            return .cancel
+        }
         if let key=bottomHeld {
             let slots=data.dropFirst().filter { $0 != 0 }
             if array && slots == [key.rawValue] { return nil }
@@ -258,6 +278,12 @@ struct CenterReport {
             return .bottomUp(key)
         }
         if let held = ringHeld {
+            // Directions belong to report 1. An all-up message from the
+            // separate consumer collection cannot release the ring.
+            if id == 2 {
+                let consumer = Self.payload(id:id,data:data)
+                if (2...3).contains(consumer.count), consumer.allSatisfy({ $0 == 0 }) { return nil }
+            }
             guard array || bare else { return cancelRing() }
             let keys = Self.payload(id:id,data:data).filter { $0 != 0 }
             if keys == [held.rawValue] { return nil }
@@ -300,11 +326,19 @@ struct CenterReport {
             // on matching release, retaining the original HID down time.
             if pending.key == .netflix, let time, (2.0...5.0).contains(time-pending.down) {
                 nextShortcut = time + 0.35
+                nextHome = nextShortcut
                 return .netflixHeld(since:pending.down)
+            }
+            if pending.key != .netflix, let time, (1.15...5.0).contains(time-pending.down) {
+                nextShortcut = time + 0.35
+                nextHome = nextShortcut
+                return .shortcutHeld(pending.key)
             }
             // Allow a slower shortcut tap without relaxing white confirmation timing.
             guard let time, (0.025...1.0).contains(time-pending.down) else { return .ignoredShortcut(pending.key) }
             nextShortcut = time + 0.35
+            // Only a fresh Home press may arrive in the shortcut cooldown.
+            nextHome = pending.key == .home ? time + 0.04 : nextShortcut
             return .shortcut(pending.key)
         }
         if let elementID, id == elementID || body.contains(where:{ $0 != 0 }) {
@@ -347,14 +381,26 @@ struct CenterReport {
                     bottomHeld=key
                     return .bottomDown(key)
                 }
+                if nonzero.count == 1, let code = nonzero.first, let zoom = VolumeZoom(rawValue:code) {
+                    volumeHeld = zoom
+                    return .zoom(zoom)
+                }
                 if nonzero == [0x0b] {
                     backHeld = true
                     return .backDown
                 }
-                if let time, time >= nextShortcut, nonzero.count == 1,
+                if let time, time.isFinite, nonzero.count == 1,
                    let code = nonzero.first, let key = RemoteShortcut(rawValue:code) {
+                    if key == .home && time < nextHome {
+                        waitForArrayRelease = true
+                        return nil
+                    }
+                    guard key == .home || time >= nextShortcut else {
+                        waitForArrayRelease = true
+                        return .other
+                    }
                     pendingShortcut = (key,time)
-                    return nil
+                    return key == .home ? .homeDown : nil
                 }
                 waitForArrayRelease = true
             }

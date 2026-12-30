@@ -139,11 +139,32 @@ enum AXRead {
         }
         return buttons >= 2
     }
+    private static let doubaoPrompt = ["发消息或按住空格说话...","发消息或按住空格说话…","发消息或按住空格说话"]
+
+    static func doubaoEmptyPrompt(_ field:AXUIElement) -> Bool {
+        func known(_ node:AXUIElement) -> Bool {
+            [kAXPlaceholderValueAttribute,kAXDescriptionAttribute,kAXTitleAttribute,kAXValueAttribute].contains { key in
+                doubaoPrompt.contains(ChatTarget.normalize(str(node,key)))
+            }
+        }
+        if known(field) { return true }
+        // The empty Tiptap paragraph can own the placeholder rather than
+        // the enclosing editor. A richer subtree is not an empty prompt.
+        let items = children(field)
+        guard items.count == 1, let child = items.first,
+              ["AXStaticText","AXParagraph","AXGroup"].contains(str(child,kAXRoleAttribute)) else { return false }
+        if known(child) { return true }
+        let leaf = children(child)
+        return leaf.count == 1 && str(leaf[0],kAXRoleAttribute) == "AXStaticText" && known(leaf[0])
+    }
+
     static func composer(_ e:AXUIElement,role:String,web:ChatTarget?,focused:Bool,codex:Bool,chrome:Bool = false) -> Bool {
         guard role == "AXTextArea" || role == "AXTextField" || role == "AXGroup",
               str(e,kAXSubroleAttribute) != "AXSecureTextField",
               (value(e,kAXEnabledAttribute) as? Bool) != false else { return false }
-        if role == "AXGroup" && !groupEditor(e) { return false }
+        let doubaoPrompt = web == .doubao && doubaoEmptyPrompt(e) &&
+            (role != "AXGroup" || groupEditor(e) || value(e,"AXEditable") as? Bool == true)
+        if role == "AXGroup" && !groupEditor(e) && !doubaoPrompt { return false }
         var hints = [kAXPlaceholderValueAttribute,kAXDescriptionAttribute,kAXTitleAttribute,kAXSubroleAttribute,kAXHelpAttribute].map { str(e,$0) }
         // The suggested next task can itself mention Settings, a terminal,
         // etc. Exclude only a dynamic placeholder from the label classifier.
@@ -170,6 +191,7 @@ enum AXRead {
             hints += classes(node)
             cursor = parent(node)
         }
+        if doubaoPrompt { hints.append("给豆包发消息") }
         if ChatTarget.isComposer(role:role,hints:hints,web:web,focused:focused,codex:codex) { return true }
         guard chrome && web == .chatGPT && focused && role == "AXTextArea",
               chromeTabLine(e) || chromeChatDraft(e,labels:labels) else { return false }
@@ -413,14 +435,15 @@ enum AXRead {
             if let editable = node(focused,"AXEditableAncestor"), inside(editable,window),
                valid(editable,role:str(editable,kAXRoleAttribute),focused:true) { return editable }
             // Chrome may expose the clicked paragraph as the focus. Only
-            // climb text descendants of the same verified ChatGPT composer.
+            // climb text descendants of a verified chat composer.
             if textCaret && browser {
                 var child = focused
                 for _ in 0..<4 {
                     guard ["AXStaticText","AXParagraph"].contains(str(child,kAXRoleAttribute)),
                           let p = parent(child) else { break }
                     if valid(p,role:str(p,kAXRoleAttribute),focused:true),
-                       let doc = document(of:p), pageTarget(doc) == .chatGPT { return p }
+                       let doc = document(of:p), let chat = pageTarget(doc),
+                       chat == .chatGPT || chat == .doubao { return p }
                     child = p
                 }
             }
@@ -447,7 +470,9 @@ enum AXRead {
                 guard !inDocument, pageTarget(e) != nil else { continue }
                 inPage = true
             }
-            if (!browser || inPage) && (role == "AXTextArea" || role == "AXTextField" || (role == "AXGroup" && groupEditor(e))) {
+            if (!browser || inPage) && (role == "AXTextArea" || role == "AXTextField" ||
+                (role == "AXGroup" && (groupEditor(e) ||
+                 value(e,"AXEditable") as? Bool == true && doubaoEmptyPrompt(e)))) {
                 if valid(e,role:role,focused:false) { editors.append(e) }
                 if editors.count > 1 { throw DictationError.ambiguousEditor }
                 continue
@@ -826,7 +851,19 @@ final class ChatDelivery {
         throw DictationError.unreadableEditor
     }
     private func contents() throws ->String {
-        let text = try Self.readValue(editor,sky:target == .skydive)
+        let raw = AXRead.value(editor,kAXValueAttribute) as? String
+        if target == .codex, bundleID == ChatTarget.codexBundle, raw != "", isEmptyCodexRenderer(raw) {
+            requireDraft = true
+            return ""
+        }
+        if isBrowser, target == .doubao, AXRead.doubaoEmptyPrompt(editor),
+           editorFocused(allowWebParagraph:true), AXRead.str(editor,kAXSelectedTextAttribute).isEmpty,
+           raw == nil || raw == "\n",
+           (AXRead.value(editor,kAXNumberOfCharactersAttribute) as? Int ?? 0) <= 1 {
+            requireDraft = true
+            return ""
+        }
+        let text = try raw ?? Self.readValue(editor,sky:target == .skydive)
         if target == .chatGPT, bundleID == "com.google.Chrome", text == "\n",
            AXRead.chromeTabLine(editor) {
             // Stop/queue controls belong to the previous response. They
@@ -853,6 +890,26 @@ final class ChatDelivery {
             if markedEmpty || (AXRead.value(editor,kAXNumberOfCharactersAttribute) as? Int) == 0 { return "" }
         }
         return text
+    }
+    // A Codex prompt with attachments can enable Send while its text is
+    // empty. Use the editor's own empty markers instead of its button state.
+    private func isEmptyCodexRenderer(_ raw:String?) -> Bool {
+        guard AXRead.classes(editor).joined(separator:" ").lowercased().split(separator:" ").contains("prosemirror") else { return false }
+        let text = raw ?? ""
+        let placeholder = AXRead.str(editor,kAXPlaceholderValueAttribute)
+        guard text.isEmpty || Self.isBlankValue(text) || text == placeholder else { return false }
+        if AXRead.value(editor,kAXNumberOfCharactersAttribute) as? Int == 0 { return true }
+        var node = editor
+        for _ in 0..<4 {
+            let classes = AXRead.classes(node).joined(separator:" ").lowercased().split(separator:" ")
+            if classes.contains("is-editor-empty") || classes.contains("is-empty") && text == placeholder {
+                return true
+            }
+            let children = AXRead.children(node)
+            guard children.count == 1 else { break }
+            node = children[0]
+        }
+        return false
     }
     private func chromeBlank(_ text:String) -> Bool {
         guard bundleID == "com.google.Chrome",
@@ -905,7 +962,7 @@ final class ChatDelivery {
         if AXRead.same(focused,editor) || (AXRead.same(AXRead.node(focused,"AXEditableAncestor"),editor) && AXRead.inside(focused,window)) { return true }
         // A web composer can move accessibility focus to its current paragraph
         // after line wrapping. Never extend this exception to submission.
-        let webParagraph = allowWebParagraph && webUndo
+        let webParagraph = allowWebParagraph && (webUndo || target == .doubao && isBrowser && document != nil)
         guard target == .codex || webParagraph, AXRead.inside(focused,window) else { return false }
         // Only accept non-interactive text descendants of this exact field.
         var child = focused
@@ -1257,12 +1314,14 @@ final class ChatDelivery {
     }
     // Submission still requires an end caret. Insertion and undo tolerate
     // a relocated, collapsed caret in the same unmodified draft.
-    fileprivate func draftIssue(_ text:String, for expected:pid_t? = nil, forUndo:Bool = false) -> TapIssue? {
+    fileprivate func draftIssue(_ text:String, for expected:pid_t? = nil, forUndo:Bool = false, allowingInteriorCaret:Bool = false) -> TapIssue? {
         guard AXIsProcessTrusted(), canReuse(expected ?? pid,forUndo:forUndo) else { return .focus }
         guard !text.isEmpty, AXRead.str(editor,kAXValueAttribute).utf8.elementsEqual(text.utf8) else { return .edited }
         guard let range = selection(), range.length == 0 else { return .caret }
         if forUndo && (webUndo || followsCaret) {
             guard range.location <= text.utf16.count, AXRead.str(editor,kAXSelectedTextAttribute).isEmpty else { return .caret }
+        } else if allowingInteriorCaret {
+            guard Self.boundary(range.location,in:text) != nil, AXRead.str(editor,kAXSelectedTextAttribute).isEmpty else { return .caret }
         } else if range.location != text.utf16.count {
             guard target == .codex || (target == .chatGPT && isBrowser) else { return .caret }
             guard canReuse(pid,forUndo:forUndo) else { return .focus }
@@ -1298,6 +1357,10 @@ final class ChatDelivery {
     }
     // Directions and manual Back are strictly focus-bound. They never search
     // for another input or place a cursor in an unfocused window.
+    static func hasFocusedComposer(pid:pid_t) -> Bool {
+        (try? ChatDelivery(expected:pid,allowDraft:true,focusedOnly:true)) != nil
+    }
+
     static func focusedText(_ front:pid_t,skyPID:pid_t?) -> ChatDelivery? {
         let sky = skyPID.flatMap { skyFocused($0) ? $0 : nil }
         guard let snapshot = try? ChatDelivery(expected:sky ?? front,skyPanel:sky != nil,allowDraft:true,
@@ -1494,6 +1557,10 @@ final class ChatDelivery {
             previous = try reconcile(previous)
         }
         try verify(expectedText:previous,focused:true)
+        if dictation && target == .codex && previous.isEmpty {
+            guard editorAcceptsKey, (selection()?.length ?? 0) == 0,
+                  AXRead.str(editor,kAXSelectedTextAttribute).isEmpty else { throw DictationError.caret }
+        }
         let codexStart = dictation && target == .codex && bundleID == ChatTarget.codexBundle && !previous.isEmpty
         let blank = codexStart && draftOnly && Self.isBlankValue(previous)
         var atEnd = !blank
@@ -1563,14 +1630,27 @@ final class ChatDelivery {
     }
     // The physical white key authorizes only an already focused composer.
     // No focus changes, fallback editor search or text insertion in this path.
-    fileprivate func currentWhiteText() throws -> String {
+    fileprivate var whiteWholeSelection:Bool {
+        guard target == .doubao, isBrowser, document != nil,
+              !originalText.isEmpty, let range = selection(),
+              range.location == 0, range.length == originalText.utf16.count else { return false }
+        let selected = AXRead.str(editor,kAXSelectedTextAttribute)
+        return selected.isEmpty || selected.utf8.elementsEqual(originalText.utf8)
+    }
+    fileprivate func currentWhiteText(wholeSelection:Bool = false) throws -> String {
         let text = originalText
         let visible = ChatTarget.normalize(text)
         guard !visible.isEmpty, !visible.hasPrefix("/"), !initialHint, !recoveredWebBlank,
               AXRead.str(editor,kAXPlaceholderValueAttribute) != text,
               (AXRead.value(editor,kAXNumberOfCharactersAttribute) as? Int) != 0 else { throw TapIssue.blank }
         guard editorAcceptsKey, !CGEventSource.buttonState(.combinedSessionState,button:.left) else { throw TapIssue.focus }
-        if let issue = draftIssue(text) { throw issue }
+        if wholeSelection {
+            guard AXIsProcessTrusted(), canReuse(pid) else { throw TapIssue.focus }
+            guard AXRead.str(editor,kAXValueAttribute).utf8.elementsEqual(text.utf8) else { throw TapIssue.edited }
+            guard whiteWholeSelection else { throw TapIssue.manualSelection }
+        } else if let issue = draftIssue(text,allowingInteriorCaret:true) {
+            throw issue == .caret ? TapIssue.manualSelection : issue
+        }
         if nearbyButton(.blockedSubmit) != nil { throw DictationError.noManualSendButton }
         return text
     }
@@ -1582,13 +1662,15 @@ final class ChatDelivery {
         key.combine(ChatTarget.normalize(text))
         return key.finalize()
     }
-    fileprivate func verifiedButton(_ text:String, tapDeadline:Double?) throws -> AXUIElement? {
+    fileprivate func verifiedButton(_ text:String, tapDeadline:Double?, manualWhite:Bool = false) throws -> AXUIElement? {
         let button = nearbyButton(.send)
         try verify(expectedText:text,focused:true)
         if let tapDeadline {
             // Button-only targets and the separate legacy Codex rehearsal.
             guard button != nil || target == .skydive else { throw DictationError.noManualSendButton }
-            if let issue = draftIssue(text) { throw issue }
+            if let issue = draftIssue(text,allowingInteriorCaret:manualWhite) {
+                throw issue == .caret && manualWhite ? TapIssue.manualSelection : issue
+            }
             guard uptime() <= tapDeadline else { throw TapIssue.timeout }
         }
         return button
@@ -1612,7 +1694,16 @@ final class ChatDelivery {
         guard draftIssue(text) == nil else { return nil }
         return busy
     }
-    fileprivate func prepareSubmission(_ text:String, tapDeadline:Double? = nil) throws -> Submission {
+    fileprivate func prepareSelectedWhiteSubmission(deadline:Double) throws -> Submission {
+        // Send the verified whole draft using its button. No keystroke can
+        // replace the selection or submit from a different focused control.
+        guard let button = nearbyButton(.send) else { throw DictationError.noManualSendButton }
+        _ = try currentWhiteText(wholeSelection:true)
+        guard uptime() <= deadline else { throw TapIssue.timeout }
+        return .button(button)
+    }
+
+    fileprivate func prepareSubmission(_ text:String, tapDeadline:Double? = nil, manualWhite:Bool = false) throws -> Submission {
         // Only an explicit remote tap can select this path. A missing AX
         // button is normal for an icon-only web composer. Never do both.
         if let deadline = tapDeadline, usesManualReturn {
@@ -1621,11 +1712,13 @@ final class ChatDelivery {
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
                   editorAcceptsKey else { throw TapIssue.focus }
             try Task.checkCancellation()
-            if let issue = draftIssue(text) { throw issue }
+            if let issue = draftIssue(text,allowingInteriorCaret:manualWhite) {
+                throw issue == .caret && manualWhite ? TapIssue.manualSelection : issue
+            }
             guard uptime() <= deadline else { throw TapIssue.timeout }
             return action
         }
-        let button = try verifiedButton(text,tapDeadline:tapDeadline)
+        let button = try verifiedButton(text,tapDeadline:tapDeadline,manualWhite:manualWhite)
         if let button { return .button(button) }
         guard target != .codex, bundleID != ChatTarget.codexBundle else { throw DictationError.noCodexSendButton }
         return try returnKey()
@@ -1681,6 +1774,7 @@ enum TapIssue:String, Error {
     case focus = "对话或输入框焦点已变化"
     case edited = "文字与听写结果不一致"
     case caret = "请取消选区，将光标移到末尾"
+    case manualSelection = "请取消选区后再短按白键"
     case consumed = "测试已核对，请从空框重新听写"
     case attempted = "已尝试提交，请查看对话，不会重复发送"
     case cancelled = "本次按键已取消"
@@ -1742,7 +1836,7 @@ final class DictationQueue {
     }
     init(transcribe:@escaping (PreviewClip) async throws -> String) { self.transcribe = transcribe }
 
-    private var writtenPress:(down:Double, editor:ChatDelivery)?
+    private var writtenPress:(down:Double, editor:ChatDelivery, wholeSelection:Bool)?
     private var writtenExpiry:Task<Void,Never>?
     private var uncertain:Int?
     func disarmTap() {
@@ -1771,10 +1865,11 @@ final class DictationQueue {
             let editor = try ChatDelivery(expected:sky ?? front.processIdentifier,skyPanel:sky != nil,
                                           allowDraft:true,focusedOnly:true)
             if let spoken, !spoken.matches(editor) { throw TapIssue.edited }
-            let text = try editor.currentWhiteText()
+            let wholeSelection = editor.whiteWholeSelection
+            let text = try editor.currentWhiteText(wholeSelection:wholeSelection)
             guard editor.signature(text) != uncertain else { throw TapIssue.attempted }
             guard uptime() <= down+1.5 else { throw TapIssue.timeout }
-            writtenPress = (down,editor)
+            writtenPress = (down,editor,wholeSelection)
             tapIssue = nil
             writtenExpiry = Task { [weak self] in
                 try? await Task.sleep(nanoseconds:1_600_000_000)
@@ -1877,9 +1972,10 @@ final class DictationQueue {
         if key == .white, let press = writtenPress, press.down == down {
             defer { disarmTap() }
             guard jobs.isEmpty, !undoing, !Task.isCancelled, uptime() <= down+1.5 else { throw TapIssue.timeout }
-            let text = try press.editor.currentWhiteText()
+            let text = try press.editor.currentWhiteText(wholeSelection:press.wholeSelection)
             guard press.editor.signature(text) != uncertain else { throw TapIssue.attempted }
-            let action = try press.editor.prepareSubmission(text,tapDeadline:down+1.5)
+            let action = try press.wholeSelection ? press.editor.prepareSelectedWhiteSubmission(deadline:down+1.5) :
+                press.editor.prepareSubmission(text,tapDeadline:down+1.5,manualWhite:true)
             return (press.editor,action)
         }
         guard key != .rehearsal, armedTap?.down == down, armedTap?.key == key else { throw DictationError.draft }

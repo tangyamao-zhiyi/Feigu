@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import ApplicationServices
 
 // Only linked into this test. No OS windows, event posts, clipboard or network.
@@ -16,7 +17,15 @@ final class AXUIElement:NSObject {
     }
 }
 #if !DAILY_SIMULATION
+struct NSScreen {
+    static let screens = [NSScreen(frame:CGRect(x:0,y:0,width:1920,height:1080))]
+    let frame:CGRect
+}
 final class NSRunningApplication:NSObject {
+    static func runningApplications(withBundleIdentifier id:String) -> [NSRunningApplication] {
+        guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == id else { return [] }
+        return [front]
+    }
     var processIdentifier:pid_t = 1900
     var bundleIdentifier:String? = "com.google.Chrome"
     var localizedName:String? { bundleIdentifier }
@@ -25,6 +34,10 @@ final class NSRunningApplication:NSObject {
     var isActive=true, isFinishedLaunching=true, isTerminated=false
     var acceptsQuit=true
     var requests=0
+    var isHidden=false
+    func hide()->Bool { isHidden=true; return true }
+    func unhide()->Bool { isHidden=false; return true }
+    func activate(options:NSApplication.ActivationOptions)->Bool { true }
     func terminate()->Bool { requests+=1; return acceptsQuit }
 }
 final class NSWorkspace {
@@ -160,10 +173,10 @@ private var ringMoves:[(CGPoint,Int32,Int32)] = []
 func AXUIElementPerformAction(_ e:AXUIElement,_ action:CFString) -> AXError {
     precondition(hitRing == nil,"ring must never press any UI control")
     if let controlPress,action as String==kAXPressAction {return controlPress(e)}
-    if e === win && action as String == kAXRaiseAction {
-        precondition(NSWorkspace.shared.bundleIdentifier == ChatTarget.skyBundle)
-        skyRaises += 1
-        return .success
+    if action as String == kAXRaiseAction {
+        if e === SimulatedWindow.original { SimulatedWindow.raisedWindows += 1; return .success }
+        if e === win && NSWorkspace.shared.bundleIdentifier == ChatTarget.skyBundle { skyRaises += 1; return .success }
+        return .actionUnsupported
     }
     precondition(e === button && action as String == kAXPressAction)
     presses += 1
@@ -172,6 +185,7 @@ func AXUIElementPerformAction(_ e:AXUIElement,_ action:CFString) -> AXError {
 }
 private var hitField:AXUIElement?
 private var focusClicks = [Bool]()
+private var pointerMoves = [CGPoint]()
 private var userDragging = false
 private var slideEvents=[Int]()
 private var checkingSlides=false
@@ -196,6 +210,7 @@ final class CGEvent {
     var delta:(Int32,Int32) = (0,0)
     init?(source:Any?) {
         precondition(hitRing != nil)
+        if let moved = pointerMoves.last { location = moved }
         key = -3;down = false
     }
     init?(scrollWheelEvent2Source:Any?,units:CGScrollEventUnit,wheelCount:UInt32,wheel1:Int32,wheel2:Int32,wheel3:Int32) {
@@ -211,8 +226,14 @@ final class CGEvent {
         key = virtualKey
     }
     init?(mouseEventSource:Any?,mouseType:CGEventType,mouseCursorPosition:CGPoint,mouseButton:CGMouseButton) {
-        precondition(mouseButton == .left && mouseCursorPosition == CGPoint(x:230,y:60))
-        key = -1
+        precondition(mouseButton == .left)
+        if mouseType == .mouseMoved {
+            key = -4
+            location = mouseCursorPosition
+        } else {
+            precondition(mouseCursorPosition == CGPoint(x:230,y:60))
+            key = -1
+        }
         down = mouseType == .leftMouseDown
     }
     func setIntegerValueField(_ index:CGEventField,value:Int64) {
@@ -223,8 +244,13 @@ final class CGEvent {
         text = String(utf16CodeUnits:unicodeString!,count:stringLength)
     }
     func post(tap:CGEventTapLocation) {
-        precondition(tap == .cghidEventTap && key == -2 && flags.isEmpty)
-        ringMoves.append((location,delta.0,delta.1))
+        precondition(tap == .cghidEventTap && flags.isEmpty)
+        if key == -4 {
+            pointerMoves.append(location)
+        } else {
+            precondition(key == -2)
+            ringMoves.append((location,delta.0,delta.1))
+        }
     }
     func postToPid(_ pid:pid_t) {
         precondition(pid == NSWorkspace.shared.processIdentifier && key != -2)
@@ -313,8 +339,11 @@ private func modelTypedChromeComposer() {
 }
 enum SimulatedWindow {
     static var closedWindows=0
+    static var raisedWindows=0
+    static var original:AXUIElement?
     static func closeFixture(_ active:Bool=true) {
         controlPress=nil
+        original=nil
         guard active else {application.attributes[kAXFocusedWindowAttribute]=win;return}
         let close=AXUIElement(kAXButtonRole)
         close.attributes[kAXSubroleAttribute]=kAXCloseButtonSubrole as NSString
@@ -324,6 +353,7 @@ enum SimulatedWindow {
         window.attributes[kAXMinimizedAttribute]=false as NSNumber
         window.attributes[kAXCloseButtonAttribute]=close
         application.attributes[kAXFocusedWindowAttribute]=window
+        original=window
         controlPress={ target in
             precondition(target===close)
             closedWindows+=1
@@ -345,8 +375,10 @@ enum SimulatedChat {
     // The next simulated app reuses the same AX objects. Do not leak Chrome
     // paragraph metadata or a nonzero character count into its empty panel.
     static func preserveEditor() -> () -> Void {
-        let originalField = field.attributes, originalGroup = group.attributes
-        return { field.attributes = originalField; group.attributes = originalGroup }
+        // Skydive also reparents the field into a launcher panel and replaces
+        // the window's children. Restore the original hierarchy as a unit.
+        let snapshot = [application,win,page,group,field,button].map { ($0,$0.attributes) }
+        return { for (element,attributes) in snapshot { element.attributes = attributes } }
     }
     static func restoredWebDraft(_ value:String) {
         chatGPTWeb(value)
@@ -864,6 +896,61 @@ struct TestChatDelivery {
             field.text = ""
         }
     }
+    @MainActor static func checkDoubaoEmptyFocus() async throws {
+        NSWorkspace.shared.bundleIdentifier = "com.google.Chrome"
+        application.attributes[kAXFocusedWindowAttribute] = win
+        page.attributes[kAXURLAttribute] = NSURL(string:"https://www.doubao.com/chat/test")!
+        field.attributes[kAXRoleAttribute] = "AXGroup" as NSString
+        field.attributes[kAXDescriptionAttribute] = nil
+        field.attributes["AXDOMIdentifier"] = nil
+        field.attributes["AXDOMClassList"] = ["tiptap"] as NSArray
+        field.attributes["AXEditable"] = NSNumber(value:true)
+        field.attributes[kAXValueAttribute] = nil
+        field.attributes[kAXNumberOfCharactersAttribute] = NSNumber(value:0)
+        field.attributes[kAXSelectedTextRangeAttribute] = nil
+        let line = AXUIElement("AXParagraph")
+        line.attributes[kAXDescriptionAttribute] = "发消息或按住空格说话…" as NSString
+        line.attributes[kAXParentAttribute] = field
+        field.attributes[kAXChildrenAttribute] = [line] as NSArray
+        application.attributes[kAXFocusedUIElementAttribute] = line
+        let editor = try ChatDelivery(expected:1900,allowDraft:true,atCaret:true)
+        precondition(editor.target == .doubao && !editor.hasDraft)
+        let result = try await editor.deliver("测试",draftOnly:true)
+        precondition(result == .draft && field.text == "测试" && presses == 0 && keyEvents.isEmpty)
+        print("PASS verified Doubao empty editor handles paragraph focus and a missing AXValue without sending")
+    }
+
+    @MainActor static func checkCodexEmptyWithAttachment() async throws {
+        NSWorkspace.shared.bundleIdentifier = ChatTarget.codexBundle
+        application.attributes[kAXFocusedWindowAttribute] = win
+        application.attributes[kAXFocusedUIElementAttribute] = field
+        page.attributes[kAXURLAttribute] = NSURL(string:"app://-/index.html#/thread/demo")!
+        field.attributes["AXDOMClassList"] = ["ProseMirror"] as NSArray
+        field.attributes[kAXDescriptionAttribute] = "描述任务" as NSString
+        let hint = "和 Codex 一起工作"
+        suggestion = hint
+        field.text = hint
+        field.attributes[kAXPlaceholderValueAttribute] = hint as NSString
+        field.attributes[kAXNumberOfCharactersAttribute] = NSNumber(value:0)
+        field.attributes[kAXSelectedTextRangeAttribute] = nil
+        button.attributes[kAXTitleAttribute] = "发送" as NSString
+        button.attributes[kAXEnabledAttribute] = NSNumber(value:true)
+        let queue = DictationQueue { _ in "附件说明" }
+        precondition(!queue.armDailyWhite(at:uptime()) && queue.tapIssue == .blank)
+        let editor = try ChatDelivery(expected:1900,allowDraft:true,atCaret:true)
+        let result = try await editor.deliver("附件说明",sendToCodex:true,draftOnly:true)
+        precondition(result == .draft && field.text == "附件说明" && presses == 0 && keyEvents.isEmpty)
+        print("PASS Codex attachment-only composer accepts initial dictation without a typed seed or submission")
+        placeCursor(1,length:2)
+        precondition(!queue.armDailyWhite(at:uptime()) && queue.tapIssue == .manualSelection)
+        placeCursor(1)
+        let stamp = uptime()
+        precondition(queue.armDailyWhite(at:stamp))
+        try queue.checkTap(startedAt:stamp,key:.white)
+        precondition(field.text == "附件说明" && simulatedCursor.location == 1 && presses == 0 && keyEvents.isEmpty)
+        print("PASS explicit white dry-run accepts a collapsed middle caret without moving it; an active selection is blocked")
+    }
+
     @MainActor static func checkCodexCaret(_ mode:String) async throws {
         NSWorkspace.shared.bundleIdentifier = ChatTarget.codexBundle
         application.attributes[kAXFocusedWindowAttribute] = win
@@ -1586,6 +1673,34 @@ struct TestChatDelivery {
                slideEvents == [123,-123,124,-124,53,-53],"full-screen native uses one targeted key pair per press")
         title("PowerPoint Slide Show - [Test]")
         verify(capture() != nil,"English slide show")
+        verify(SlideShowWindow.powerPointPlayPoint(in:win)==nil,"play-button positioning ignores an active slideshow")
+        win.attributes[kAXSubroleAttribute]=kAXStandardWindowSubrole as NSString
+        title("Test deck")
+        bounds(win,0)
+        let play = AXUIElement(kAXRadioButtonRole)
+        play.attributes[kAXTitleAttribute]="幻灯片放映" as NSString
+        var position = CGPoint(x:1430,y:980), size = CGSize(width:28,height:24)
+        play.attributes[kAXPositionAttribute]=AXValueCreate(.cgPoint,&position)
+        play.attributes[kAXSizeAttribute]=AXValueCreate(.cgSize,&size)
+        let bar = AXUIElement("AXGroup",[play])
+        bar.attributes[kAXDescriptionAttribute]="状态栏" as NSString
+        bar.attributes[kAXParentAttribute]=win
+        win.attributes[kAXChildrenAttribute]=[bar] as NSArray
+        hitRing={ _ in play }
+        verify(SlideShowWindow.powerPointPlayPoint(in:win)==CGPoint(x:1444,y:992),
+               "editor resolves exact bottom status-bar playback control")
+        verify(SlideShowWindow.powerPointPlayButton(pid:ws.processIdentifier,at:CGPoint(x:1444,y:992)) === play &&
+               SlideShowWindow.powerPointPlayButton(pid:ws.processIdentifier,at:CGPoint(x:900,y:900)) == nil,
+               "white-key routing identifies the play button only under the pointer")
+        verify(SlideShowWindow.pointToPowerPointPlay(pid:ws.processIdentifier) &&
+               pointerMoves == [CGPoint(x:1444,y:992)] && focusClicks.isEmpty,
+               "editor positioning sends a plain mouse move without a click")
+        hitRing={ _ in win }
+        verify(SlideShowWindow.powerPointPlayPoint(in:win)==nil &&
+               SlideShowWindow.powerPointPlayButton(pid:ws.processIdentifier,at:CGPoint(x:1444,y:992)) == nil,
+               "an overlapping surface prevents pointer repositioning and play-button routing")
+        hitRing=nil
+        title("PowerPoint Slide Show - [Test]")
         win.attributes[kAXChildrenAttribute]=[AXUIElement("AXTabGroup"),area] as NSArray
         verify(!show.send(.exit),"ribbon editor with a misleading title is rejected")
         let end=AXUIElement(kAXButtonRole)
@@ -1925,8 +2040,14 @@ struct TestChatDelivery {
             queue.frontChanged(to:1900)
             precondition(queue.canUndo(at:uptime()))
             application.attributes[kAXFocusedUIElementAttribute] = field
-            precondition(!queue.armDailyWhite(at:uptime()) && !queue.canPromptForTap)
+            // An interior caret in the verified composer accepts an explicit
+            // White tap. Mixed text is still ineligible for Black or a prompt.
+            precondition(!queue.canPromptForTap && !queue.armTap(at:uptime(),key:.black))
+            precondition(queue.armDailyWhite(at:uptime()))
+            queue.disarmTap()
+            precondition(presses == 0 && keyEvents.isEmpty && simulatedCursor.location == 1)
             placeCursor(0,length:1)
+            precondition(!queue.armDailyWhite(at:uptime()) && queue.tapIssue == .manualSelection)
             precondition(queue.undoIssue(at:uptime()) == .selection)
             do { try await queue.undoLast(at:uptime());fatalError() } catch UndoIssue.selection {}
             precondition(deletes == 0 && field.text == "保留，第一段 第二段")
@@ -2084,6 +2205,36 @@ struct TestChatDelivery {
             field.attributes[kAXDescriptionAttribute] = "发消息" as NSString
             field.attributes["AXDOMClassList"] = ["tiptap","ProseMirror"] as NSArray
             try await sendManual(.doubao,true)
+            let selectedBody = "整段豆包草稿 👋"
+            field.text = selectedBody
+            let selectedStart = uptime(), selectedClicks = presses, selectedKeys = keyEvents
+            placeCursor(0,length:selectedBody.utf16.count)
+            field.attributes[kAXSelectedTextAttribute] = selectedBody as NSString
+            precondition(queue.armDailyWhite(at:selectedStart))
+            try queue.checkTap(startedAt:selectedStart,key:.white)
+            precondition(field.text == selectedBody && presses == selectedClicks && keyEvents == selectedKeys)
+            let changedSelection = uptime()
+            precondition(queue.armDailyWhite(at:changedSelection))
+            placeCursor(1,length:1)
+            field.attributes[kAXSelectedTextAttribute] = "段" as NSString
+            do { _ = try await queue.submitTap(startedAt:changedSelection); fatalError("partial selection") }
+            catch TapIssue.manualSelection {}
+            precondition(!queue.armDailyWhite(at:uptime()) && presses == selectedClicks && keyEvents == selectedKeys)
+            placeCursor(0,length:selectedBody.utf16.count)
+            field.attributes[kAXSelectedTextAttribute] = selectedBody as NSString
+            let lostButton = uptime()
+            precondition(queue.armDailyWhite(at:lostButton))
+            button.attributes[kAXEnabledAttribute] = NSNumber(value:false)
+            do { _ = try await queue.submitTap(startedAt:lostButton); fatalError("send button disabled") }
+            catch DictationError.noManualSendButton {}
+            precondition(presses == selectedClicks && keyEvents == selectedKeys)
+            button.attributes[kAXEnabledAttribute] = NSNumber(value:true)
+            let selectedSend = uptime()
+            precondition(queue.armDailyWhite(at:selectedSend))
+            let selectedTarget = try await queue.submitTap(startedAt:selectedSend)
+            precondition(selectedTarget == .doubao && field.text.isEmpty && presses == selectedClicks+1 && keyEvents == selectedKeys)
+            field.attributes[kAXSelectedTextAttribute] = nil
+            print("PASS Doubao White confirms one stable full selection by its button without a Return fallback")
             page.attributes[kAXURLAttribute] = NSURL(string:"https://example.org/chat")!
             field.text = "拒绝未知页面";placeCursor(field.text.utf16.count)
             precondition(!queue.armDailyWhite(at:uptime()))
@@ -2180,10 +2331,32 @@ struct TestChatDelivery {
             win.attributes[kAXSubroleAttribute] = "AXSystemDialog" as NSString
             precondition(RingWindow(pid:1900,bundle:bundle,direction:.down) == nil)
             print("PASS system dialogs do not accept scroll events")
+            for direction in [RingDirection.right,.left] {
+                let origin = DesktopPointer.location!
+                var x = origin.x
+                for step in [RingDirection.pointerTapStep,direction.pointerRepeatStep(elapsed:0),
+                             direction.pointerRepeatStep(elapsed:0.2)] {
+                    precondition(DesktopPointer.move(direction,step:step))
+                    x += direction == .left ? -step : step
+                    precondition(DesktopPointer.location == CGPoint(x:x,y:origin.y))
+                }
+            }
+            userDragging = true
+            precondition(!DesktopPointer.move(.left,step:16) && pointerMoves.count == 6 &&
+                         keyEvents.isEmpty && focusClicks.isEmpty)
+            print("PASS horizontal mouse events accumulate on one axis and stop during a drag")
             return
         }
         if CommandLine.arguments.contains("--gpt-empty") {
             await checkGPTEmpty()
+            return
+        }
+        if CommandLine.arguments.contains("--doubao-empty-focus") {
+            try await checkDoubaoEmptyFocus()
+            return
+        }
+        if CommandLine.arguments.contains("--codex-attachment") {
+            try await checkCodexEmptyWithAttachment()
             return
         }
         if CommandLine.arguments.contains("--codex-caret") {
@@ -2508,6 +2681,7 @@ struct TestChatDelivery {
         precondition(field.text == "第一句 下一句 下一句")
         print("PASS moved caret or selection disarms draft continuation")
         field.text = ""
+        placeCursor(0)
         pending.enqueue(one,for:codex,sendCodex:false,sendSky:false)
         try await drain()
         pending.enqueue(two,for:codex,sendCodex:false,sendSky:false)

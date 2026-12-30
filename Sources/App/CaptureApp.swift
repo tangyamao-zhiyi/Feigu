@@ -426,7 +426,7 @@ struct CaptureView:View {
             default: break
             }
             if sender.dailyActive {
-                return sender.recentDailyStatus ?? "长按黑键听写 · 长按白键录音"
+                return sender.recentDailyStatus ?? (sender.pointerMode ? "鼠标模式 · 圆环移动 · 白键点击" : "长按黑键听写 · 长按白键录音")
             }
             if model.dailyRequested { return sender.trusted ? "正在接入遥控器按键" : "等待辅助功能授权 · 已保留日常模式" }
             if sender.whiteFolder != nil { return "长按白键 2 秒开始录音" }
@@ -695,13 +695,87 @@ private struct DailyControls:View {
             }.padding(.vertical,6)
         }
     }
+    private var commonKeys:some View {
+        Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:10) {
+            GridRow {
+                row("长按黑键","听写到草稿")
+                row("短按白键",sender.pointerMode ? "聊天框发送，其他位置点击" : "确认当前正文")
+            }
+            GridRow {
+                row("短按主页键","四向选窗，白键打开")
+                row("双击主页键","复制整屏截图")
+                    .help(fg("截取鼠标所在的屏幕，按 ⌘V 粘贴。不会自动发送。"))
+            }
+            GridRow {
+                row("音量 + / −","轻按调音量，长按缩放")
+                row("短按静音键","静音 / 恢复声音")
+            }
+            GridRow {
+                row("主页键 1.2 秒",sender.pointerMode ? "退出鼠标模式" : "进入鼠标模式")
+                if sender.pointerMode {
+                    row("方向圆环","移动指针，按住加速")
+                } else {
+                    row("白键 2 秒","开始连续录音")
+                }
+            }
+        }.font(.callout).padding(.vertical,12)
+    }
+    private var moreKeys:some View {
+        DisclosureGroup(fg("更多按键")) {
+            Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:9) {
+                if !sender.pointerMode {
+                    GridRow { row("圆环 ↑ ↓","上下滚动"); row("圆环 ← →","移光标 / 横滚") }
+                }
+                GridRow {
+                    row("PPT 放映",sender.pointerMode ? "退出鼠标模式后左右翻页" : "圆环左右翻页")
+                    row("短按返回键","退出放映")
+                }
+                GridRow { row("YouTube","显示 / 收起飞咕"); row("长按 YouTube","返回已打开的 PPT") }
+                GridRow { row("短按信号源","恢复原画面 / 上一应用"); row("信号源 1 秒","暂时隐藏应用 · 短按恢复") }
+                GridRow { row("短按返回键","撤听写 / 删一字"); row("返回键 1 秒","松手最小化窗口") }
+                GridRow { row("音量键 0.6 秒","松手放大 / 缩小"); row("静音键 2 秒","停止并保存") }
+                GridRow {
+                    HStack(spacing:8) {
+                        Text("Netflix").fontWeight(.medium).frame(width:91,alignment:.leading)
+                        Button(fg("进入 Skydive 语音")) { sender.startSkyFromPanel() }
+                            .buttonStyle(.link).disabled(busy || !sender.idleForDaily)
+                            .help(fg("先显示 Skydive 浮窗。进入后长按黑键，看到「正在听」再说。"))
+                    }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+                    row("短按黑键","确认纯听写草稿")
+                }
+                GridRow { row("电源键 3 秒","确认解除配对") }
+                    .help(fg("电源键会打开 Mac 的忽略设备确认。信号源长按暂时隐藏当前应用，短按可回到原窗口。"))
+            }.padding(.vertical,9)
+        }.font(.callout).padding(.vertical,8)
+    }
+    private var modeKeys:some View {
+        Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:9) {
+            if sender.ringOnly {
+                GridRow { row("圆环 ↑ ↓","上下滚动"); row("圆环 ← →","横向滚动") }
+                GridRow { row("短按","滚动一段"); row("按住","连续滚动") }
+            } else {
+                GridRow {
+                    row("长按黑键",sender.skyConnecting ? "连接中，先松手" : sender.skySilenceTest ? "静音检查" : sender.skyVoice ? "按住说，松开停" : "听写到草稿")
+                    row("短按白键",sender.skyConnecting || sender.skySilenceTest ? "不发送" : sender.skyVoice ? "确认本次语音文字" : "仅核对")
+                }
+                if sender.skySilenceTest {
+                    GridRow { row("Netflix",sender.skyVoice ? "退出麦克风" : "进入静音检查"); row("其他快捷键","暂停") }
+                } else {
+                    GridRow { row("Netflix",sender.skyVoice ? "退出麦克风" : "聚焦 Skydive"); row("YouTube","显示 / 收起飞咕") }
+                    GridRow { row("返回键 1 秒","松手最小化窗口"); row("短按返回键","暂停编辑") }
+                }
+            }
+        }.font(.callout).padding(.vertical,11)
+    }
     var body:some View {
         SettingsGroup {
             HStack {
                 ControlTitle("日常模式","gamecontroller")
                 Spacer()
                 if sender.dailyActive {
-                    if sender.skyVoice {
+                    if model.state.recordingNotice != nil {
+                        Label(fg("正在录音"),systemImage:"record.circle.fill").foregroundStyle(.red)
+                    } else if sender.skyVoice {
                         Text(fg(sender.skyConnecting ? "等待 Skydive 就绪" : sender.skySilenceTest ? "Skydive · 全程静音" : "Skydive · 遥控器麦克风")).foregroundStyle(.orange)
                         Button(fg(sender.skyConnecting ? "取消等待" : "退出麦克风")) { sender.stopSkyVoice() }
                     } else if sender.skySilenceTest {
@@ -714,6 +788,8 @@ private struct DailyControls:View {
                         Text(fg("短按只核对，不发送")).foregroundStyle(.orange)
                         Button(fg("结束核对")) { sender.setTapCheck(false) }.disabled(busy)
                             .help(fg("所有聊天恢复短按发送。结束核对不会提交现有文字。"))
+                    } else if sender.pointerMode {
+                        Label(fg("鼠标模式"),systemImage:"cursorarrow").foregroundStyle(Color.accentColor)
                     } else {
                         Text(fg("听写已开启 · 白键确认发送")).foregroundStyle(.secondary)
                     }
@@ -740,48 +816,20 @@ private struct DailyControls:View {
                     Button(fg("结束核对")) { sender.setTapCheck(false) }.disabled(busy || !sender.idleForDaily)
                 }.padding(.bottom,6)
             }
-            if !sender.checkTapsOnly {
+            if !sender.checkTapsOnly && model.state.recordingNotice == nil {
                 skyConsent
             }
             if sender.dailyActive {
                 Divider()
-                Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:9) {
-                    if sender.ringOnly {
-                        GridRow { row("圆环 ↑ ↓","上下滚动"); row("圆环 ← →","横向滚动") }
-                        GridRow { row("短按","滚动一段"); row("按住","连续滚动") }
-                    } else {
-                        GridRow {
-                            row("长按黑键",sender.skyConnecting ? "连接中，先松手" : sender.skySilenceTest ? "静音检查" : sender.skyVoice ? "按住说，松开停" : "听写到草稿")
-                            row("短按白键",sender.skyConnecting || sender.skySilenceTest ? "不发送" : sender.skyVoice ? "确认本次语音文字" : sender.checkTapsOnly ? "仅核对" : "确认当前正文")
-                        }
-                        if sender.skySilenceTest {
-                            GridRow { row("Netflix",sender.skyVoice ? "退出麦克风" : "进入静音检查"); row("其他快捷键","暂停") }
-                        } else {
-                            GridRow { row("圆环 ↑ ↓",sender.checkTapsOnly ? "核对时暂停" : "上下滚动"); row("圆环 ← →",sender.checkTapsOnly ? "核对时暂停" : "移光标 / 横滚") }
-                            GridRow { row("白键 2 秒","开始连续录音"); row("静音键 2 秒","停止并保存") }
-                            GridRow {
-                                if !sender.skyVoice && !sender.checkTapsOnly {
-                                    HStack(spacing:8) {
-                                        Text("Netflix").fontWeight(.medium).frame(width:91,alignment:.leading)
-                                        Button(fg("进入 Skydive 语音")) { sender.startSkyFromPanel() }
-                                            .buttonStyle(.link).disabled(busy || !sender.idleForDaily)
-                                            .help(fg("先显示 Skydive 浮窗。进入后长按黑键，看到「正在听」再说。"))
-                                    }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
-                                } else {
-                                    row("Netflix",sender.skyVoice ? "退出麦克风" : "聚焦 Skydive")
-                                }
-                                row("YouTube","切换 AI")
-                            }
-                            GridRow { row("返回键 1 秒","松手最小化窗口"); row("短按返回键",sender.checkTapsOnly || sender.skyVoice ? "暂停编辑" : "撤听写 / 删一字") }
-                            if sender.homeAvailable {
-                                GridRow { row("PPT 放映","圆环左右翻页"); row("短按返回键","退出放映") }
-                                GridRow { row("短按主页键","展开或收起调度中心"); row("短按黑键","确认纯听写草稿") }
-                                GridRow { row("电源键 3 秒","确认解除配对"); row("信号源 1 秒","退出当前应用") }
-                                    .help(fg("电源键会打开 Mac 的忽略设备确认。信号源键请求退出当前应用，包括它的所有窗口。若提示保存，请自行确认。"))
-                            }
-                        }
-                    }
-                }.font(.callout).padding(.vertical,11)
+                if model.state.recordingNotice != nil {
+                    row("静音键 2 秒","停止并保存").font(.callout).padding(.vertical,12)
+                } else if sender.homeAvailable {
+                    commonKeys
+                    Divider()
+                    moreKeys
+                } else {
+                    modeKeys
+                }
             } else if let error = model.dailyError {
                 Text(fg("未启用 · " + error)).foregroundStyle(.orange).font(.callout).padding(.bottom,8)
             }

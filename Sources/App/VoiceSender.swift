@@ -2,6 +2,24 @@ import AppKit
 import ApplicationServices
 import SwiftUI
 
+private extension GuideButton {
+    var feedback:(symbol:String,name:String) {
+        switch self {
+        case .black: return ("mic.fill","黑色语音键")
+        case .white: return ("circle.circle","白色中键")
+        case .ring: return ("arrow.left.and.right","方向圆环")
+        case .home: return ("house.fill","主页键")
+        case .back: return ("arrow.uturn.backward","返回键")
+        case .mute: return ("speaker.slash.fill","静音键")
+        case .netflix: return ("waveform","Netflix")
+        case .youtube: return ("play.rectangle.fill","YouTube")
+        case .power: return ("power","电源键")
+        case .source: return ("rectangle.portrait.and.arrow.forward","信号源键")
+        case .volume: return ("plusminus","侧边音量键")
+        }
+    }
+}
+
 /// A non-activating panel gives feedback without moving focus away from the composer.
 @MainActor
 private final class VoiceIndicator {
@@ -9,21 +27,33 @@ private final class VoiceIndicator {
                                 styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:true)
     private var hideWork: DispatchWorkItem?
     func hide() { hideWork?.cancel(); panel.orderOut(nil) }
-    func show(_ label:String, temporary:Bool, recording:Bool = false, duration:Double = 3.6) {
+    func show(_ label:String, temporary:Bool, recording:Bool = false, duration:Double = 4,
+              control:GuideButton? = nil) {
         hideWork?.cancel()
-        let content = HStack(spacing:9) {
-            Image(systemName:recording ? "record.circle.fill" : temporary ? "info.circle" : "waveform")
-                .foregroundStyle(recording ? Color.red : Color.teal)
-            Text(fg(label)).font(.system(size:14,weight:.medium)).lineLimit(2)
-        }.padding(.horizontal,14).frame(width:380,height:46)
-            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
+        let expanded = !recording
+        let size = expanded ? NSSize(width:440,height:76) : NSSize(width:380,height:46)
+        let content = HStack(spacing:12) {
+            Image(systemName:recording ? "record.circle.fill" : control?.feedback.symbol ?? "info.circle")
+                .font(.system(size:expanded ? 20 : 15,weight:.semibold))
+                .foregroundStyle(recording ? Color.red : Color.blue)
+                .frame(width:expanded ? 38 : 20,height:expanded ? 38 : 20)
+                .background(Color.blue.opacity(expanded ? 0.12 : 0),in:RoundedRectangle(cornerRadius:10))
+            VStack(alignment:.leading,spacing:3) {
+                if let control, expanded {
+                    Text(fg(control.feedback.name)).font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary)
+                }
+                Text(fg(label)).font(.system(size:expanded ? 16 : 14,weight:.semibold)).lineLimit(2)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }.padding(.horizontal,15).frame(width:size.width,height:size.height)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:15))
         panel.contentView = NSHostingView(rootView:content)
+        panel.setContentSize(size)
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
         if let screen=NSScreen.main {
             let sky = !recording && NSRunningApplication.runningApplications(withBundleIdentifier:ChatTarget.skyBundle)
                 .contains { !$0.isHidden && !$0.isTerminated }
@@ -117,6 +147,10 @@ final class VoiceSender: ObservableObject {
         guard !skyVoice, value != checkTapsOnly, mode == .draftOnly, idleForDaily,
               dailyActive ? bluetooth.canSwitchApp : !value else { return }
         stopRing()
+        overview.close()
+        screenshot.cancel()
+        cancelHome()
+        soundPress = nil
         releases.cancel()
         firstTapBlock = nil
         bottomPress=nil
@@ -149,8 +183,33 @@ final class VoiceSender: ObservableObject {
     private var minimizeTarget:FocusedWindow?
     private var showAtBackDown:SlideShowWindow?
     private var ringRepeat:Task<Void,Never>?
+    private var pointerHoldPID:pid_t?
+    @Published private(set) var pointerMode = false
+    private let screenshot = QuickScreenshot()
+    private struct HomePress {
+        let id:UUID
+        let pid:pid_t
+        let down:Double
+        var released:Double?
+        var secondDown:Double?
+    }
+    private static let doubleTapGap = 0.34
+    private var homePress:HomePress?
+    private var homeWait:Task<Void,Never>?
+    private var homeBlockedUntil = 0.0
+    private var pointerPress:(id:UUID,time:Double,pid:pid_t,point:CGPoint,playButton:AXUIElement?)?
+    private var lastPresentation:SlideShowWindow?
     private var lastActivation = uptime()
-    private var bottomPress:(key:BottomKey,time:Double,id:UUID,app:RemoteQuitApplication?)?
+    private var bottomPress:(key:BottomKey,time:Double,id:UUID,front:pid_t?,app:RemoteQuitApplication?)?
+    private var temporarilyHidden:RemoteQuitApplication?
+    private var soundPress:(key:MacSoundKey,time:Double,id:UUID,pid:pid_t)?
+    private lazy var overview = RemoteAppOverview()
+    private var overviewWhiteDown:Double?
+    private var overviewBackDown:Double?
+    private var overviewSourceDown:Double?
+    private var hiddenReturnBackDown:Double?
+    private var physicalFeedback:(control:GuideButton,time:Double)?
+    private var recentApps = [NSRunningApplication]()
     private var pairingTask:Task<Void,Never>?
     @Published private(set) var whiteFolder:URL?
     private let center = CenterKeyHID()
@@ -214,6 +273,10 @@ final class VoiceSender: ObservableObject {
     private lazy var recordingIndicator = VoiceIndicator()
     func showRecordingNotice(_ notice:String?) {
         if notice != nil && dailyActive {
+            screenshot.cancel()
+            cancelHome()
+            soundPress = nil
+            overview.close()
             stopSkyVoice()
             cancelReminder()
             firstTapBlock = nil
@@ -236,7 +299,11 @@ final class VoiceSender: ObservableObject {
             guard let self else { return }
             self.stopRing()
             if !edge.isBottomRelease { self.bottomPress=nil }
-            if let button = GuideButton(edge:edge) { self.guidePress = button }
+            if edge != .zoomUp && edge != .muteUp { self.soundPress=nil }
+            if let button = GuideButton(edge:edge) {
+                self.guidePress = button
+                self.physicalFeedback = (button,uptime())
+            }
             if self.skySilenceTest {
                 if case .shortcut(.netflix) = edge { self.runShortcut(.netflix) }
                 return
@@ -256,6 +323,10 @@ final class VoiceSender: ObservableObject {
                 }
                 return
             }
+            if self.routeHome(edge,at:down) { return }
+            if edge != .down, self.routePointerClick(edge,at:down) { return }
+            if self.routeOverview(edge, at:down) { return }
+            if edge == .down, self.routePointerClick(edge,at:down) { return }
             switch edge {
             case .ringDown(let direction):
                 self.cancelBack()
@@ -269,13 +340,33 @@ final class VoiceSender: ObservableObject {
             case .ringUp, .ringCancelled: return
             case .bottomDown(let key): self.beginBottom(key,at:down);return
             case .bottomUp(let key): self.endBottom(key,at:down);return
+            case .muteDown where self.beginSound(.mute,at:down):
+                return
+            case .muteUp where self.soundPress?.key == .mute:
+                self.endSound(at:down)
+                return
+            case .zoom(let direction):
+                self.cancelBack()
+                self.releases.disarmTap()
+                if self.checkingCenter && !self.enabled && self.frontTest {
+                    self.noteTest(direction == .increase ? "音量加 已识别 · 仅测试" : "音量减 已识别 · 仅测试")
+                } else {
+                    _ = self.beginSound(direction == .increase ? .louder : .quieter,at:down)
+                }
+                return
+            case .zoomUp:
+                self.endSound(at:down)
+                return
             case .backDown: self.beginBack(at:down); return
             case .backUp: self.endBack(at:down); return
             case .backCancelled:
+                self.hiddenReturnBackDown=nil
                 if self.checkingCenter { self.noteTest("返回键 按键冲突 · 未最小化") }
                 self.cancelBack()
                 return
-            default: self.cancelBack()
+            default:
+                self.hiddenReturnBackDown=nil
+                self.cancelBack()
             }
             // The independent back-key switch alone never arms the other keys.
             guard self.centerEnabled else { return }
@@ -286,8 +377,8 @@ final class VoiceSender: ObservableObject {
                 case .muteDown: self.lastButton = "已收到静音键按下"
                 case .muteUp: self.noteTest("静音键按下和松开 ✓")
                 case .cancel: self.lastButton = "收到按键冲突"
-                case .other, .shortcut, .ignoredShortcut, .netflixHeld, .backDown, .backUp, .backCancelled,
-                     .ringDown, .ringUp, .ringCancelled, .bottomDown, .bottomUp: break
+                case .other, .homeDown, .shortcut, .shortcutHeld, .ignoredShortcut, .netflixHeld, .backDown, .backUp, .backCancelled,
+                     .ringDown, .ringUp, .ringCancelled, .bottomDown, .bottomUp, .zoom, .zoomUp: break
                 }
             }
             if case .netflixHeld(let began) = edge {
@@ -312,6 +403,10 @@ final class VoiceSender: ObservableObject {
                     if key == .netflix { self.netflixStatus = info }
                     self.status(info)
                 }
+                return
+            }
+            if case .shortcutHeld(let key) = edge {
+                self.runHeldShortcut(key,since:down)
                 return
             }
             if case .shortcut(let key) = edge {
@@ -404,8 +499,15 @@ final class VoiceSender: ObservableObject {
         }
         bluetooth.onPress = { [weak self] route,start in
             self?.stopRing()
+            self?.cancelHome()
+            self?.screenshot.cancel()
+            self?.overview.close()
+            self?.soundPress=nil
             self?.bottomPress=nil
-            if route == .current { self?.guidePress = .black }
+            if route == .current {
+                self?.guidePress = .black
+                self?.physicalFeedback = (.black,uptime())
+            }
             self?.press(route,startedAt:start)
         }
         bluetooth.onHold = { [weak self] route in self?.hold(route) }
@@ -419,6 +521,9 @@ final class VoiceSender: ObservableObject {
             self.releases.cancel()
             if busy { self.cancel("连接中断，未继续发送") }
         }
+        if let front = NSWorkspace.shared.frontmostApplication, RemoteAppOverview.eligible(front) {
+            recentApps = [front]
+        }
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName:NSWorkspace.didActivateApplicationNotification,object:nil,queue:.main
         ) { [weak self] note in
@@ -427,13 +532,32 @@ final class VoiceSender: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.lastActivation = uptime()
-                self.bottomPress=nil
-                self.stopRing()
+                self.cancelHome()
+                self.screenshot.cancel()
+                if self.temporarilyHidden == nil || self.bottomPress?.key != .source {
+                    self.bottomPress=nil
+                }
+                self.soundPress=nil
+                // The Mission Control watcher tracks the native surface. An
+                // app activation can arrive while WindowManager is still open.
+                if RemoteAppOverview.eligible(app) {
+                    self.recentApps.removeAll { $0.isTerminated || $0.processIdentifier == pid }
+                    self.recentApps.insert(app,at:0)
+                    self.recentApps = Array(self.recentApps.prefix(64))
+                }
+                // A delayed notification about the app we started moving in
+                // should neither interrupt pointer motion nor reposition it.
+                let samePointerApp = self.pointerHoldPID == pid &&
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                if !samePointerApp { self.stopRing() }
                 self.cancelReminder()
                 self.cancelBack()
                 self.browser.prepare(active:self.enabled || self.testing)
                 let pending = self.releases.count
                 self.releases.frontChanged(to:pid)
+                if !samePointerApp, SlideShowWindow.isPowerPoint(app.bundleIdentifier) {
+                    self.pointToPowerPointPlay(after:self.lastActivation,pid:pid)
+                }
                 if pending > 0 && self.releases.count == 0 && self.intendedPID == nil {
                     self.status("前台应用已改变，已停止后续录入")
                 }
@@ -503,31 +627,155 @@ final class VoiceSender: ObservableObject {
     private func stopRing() {
         ringRepeat?.cancel()
         ringRepeat = nil
+        pointerHoldPID = nil
     }
     private func ringBlock(_ down:Double) -> String? {
         guard dailyActive, center.active, centerEnabled, enabled else { return "圆环未接入" }
         guard trusted, AXIsProcessTrusted() else { return "需要辅助功能授权" }
         guard !checkTapsOnly || ringOnly, !skyVoice, !skySilenceTest, idleForDaily else { return "正在执行其他操作" }
-        guard down >= lastActivation else { return "窗口刚切换，请重按" }
+        guard pointerMode || down >= lastActivation else { return "窗口刚切换，请重按" }
         guard bluetooth.idleSince(down) else { return "遥控器语音通道忙" }
         return nil
     }
     private func ringReady(_ down:Double) -> Bool { ringBlock(down) == nil }
+    private func beginSound(_ key:MacSoundKey, at time:Double) -> Bool {
+        // During a recording the original Mute edges must reach the recorder.
+        guard let id = dailyRemote, bottomReady(id,since:time),
+              let front = NSWorkspace.shared.frontmostApplication else { return false }
+        releases.disarmTap()
+        soundPress = (key,time,id,front.processIdentifier)
+        return true
+    }
+    private func endSound(at time:Double) {
+        defer { soundPress = nil }
+        guard let press = soundPress, time >= press.time + 0.025, time <= press.time + 8,
+              bottomReady(press.id,since:press.time),
+              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == press.pid else { return }
+        // Decide only at release, so a zoom hold never emits a volume step.
+        if time < press.time + 0.6 {
+            if !press.key.press() {
+                status("未能控制 Mac 音量，请检查辅助功能",control:press.key == .mute ? .mute : .volume)
+            }
+            return
+        }
+        guard press.key != .mute, ringReady(press.time) else { return }
+        let direction:VolumeZoom = press.key == .louder ? .increase : .decrease
+        if RemoteZoomAction.perform(direction,app:app) {
+            status(direction == .increase ? "已请求放大" : "已请求缩小",control:.volume)
+        } else {
+            status("当前应用没有可用的缩放菜单 · 可开启 Mac 辅助功能缩放",control:.volume)
+        }
+    }
+    private func cancelHome() {
+        homeWait?.cancel()
+        homeWait = nil
+        homePress = nil
+    }
+    private func currentHome(_ press:HomePress) -> Bool {
+        bottomReady(press.id,since:press.down) &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == press.pid
+    }
+    private func finishSingleHome() {
+        defer { cancelHome() }
+        guard let press = homePress, let release = press.released, press.secondDown == nil,
+              currentHome(press) else { return }
+        if !routeOverview(.shortcut(.home),at:release) { runShortcut(.home) }
+    }
+    private func routeHome(_ edge:CenterReport.Edge, at time:Double) -> Bool {
+        switch edge {
+        case .homeDown:
+            releases.disarmTap()
+            if var press = homePress, let first = press.released {
+                if (0...Self.doubleTapGap).contains(time-first) {
+                    // Stop the single-tap timer on the second down, even
+                    // when the second release will fall outside the gap.
+                    homeWait?.cancel()
+                    homeWait = nil
+                    press.secondDown = time
+                    homePress = press
+                    return true
+                }
+                finishSingleHome()
+            }
+            guard time >= homeBlockedUntil, let id = dailyRemote, bottomReady(id,since:time),
+                  let front = NSWorkspace.shared.frontmostApplication else { return true }
+            homePress = HomePress(id:id,pid:front.processIdentifier,down:time)
+            return true
+        case .shortcut(.home):
+            guard dailyActive else { return false }
+            guard var press = homePress, currentHome(press) else { cancelHome();return true }
+            if let second = press.secondDown {
+                cancelHome()
+                guard BottomKey.switchesApp(down:second,up:time) else { return true }
+                homeBlockedUntil = time + Self.doubleTapGap
+                cancelReminder()
+                indicator.hide()
+                screenshot.begin(valid:{ [weak self] in self?.currentHome(press) == true }) { [weak self] message in
+                    self?.status(message,control:.home)
+                }
+            } else {
+                press.released = time
+                homePress = press
+                guard BottomKey.switchesApp(down:press.down,up:time) else { finishSingleHome();return true }
+                homeWait = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for:.seconds(Self.doubleTapGap)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    self?.finishSingleHome()
+                }
+            }
+            return true
+        case .ringDown,.backDown,.bottomDown(.source),.down:
+            guard homeWait != nil else { return false }
+            // A navigation key resolves the single tap immediately. Never
+            // let a failed opening send White into the underlying editor.
+            finishSingleHome()
+            return !overview.isOpen
+        case .shortcutHeld(.home):
+            let armed = homePress.map(currentHome) == true
+            cancelHome()
+            return !armed
+        default:
+            if homePress != nil { cancelHome() }
+            return false
+        }
+    }
     private func startRing(_ direction:RingDirection, at down:Double) {
         func stop(_ reason:String) {
             if ringOnly { status("圆环 \(direction.symbol) · " + reason) }
         }
         if let reason = ringBlock(down) { return stop(reason) }
-        guard let front = NSWorkspace.shared.frontmostApplication, front.isActive,
-              !front.isTerminated, let bundle = front.bundleIdentifier else { return stop("没有可用的前台应用") }
-        // One physical press advances exactly one step. There is no repeat timer
-        // or scroll fallback if focus changes while the event is being prepared.
-        if !ringOnly, !direction.vertical,
-           let show = SlideShowWindow(pid:front.processIdentifier,bundle:bundle) {
-            guard ringReady(down) else { return }
-            show.send(direction == .left ? .previous : .next)
+        if pointerMode, !ringOnly {
+            guard DesktopPointer.move(direction,step:RingDirection.pointerTapStep) else { return }
+            pointerHoldPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            ringRepeat = Task { @MainActor [weak self] in
+                // stopRing clears ownership on cancellation. A cancelled
+                // task must never clear the next physical press.
+                defer { if !Task.isCancelled { self?.pointerHoldPID = nil } }
+                do { try await Task.sleep(nanoseconds:direction.pointerRepeatDelay) } catch { return }
+                let repeatStart = uptime()
+                while !Task.isCancelled, uptime()-repeatStart < RingDirection.holdLimit,
+                      self?.ringReady(down) == true {
+                    let step = direction.pointerRepeatStep(elapsed:uptime()-repeatStart)
+                    guard DesktopPointer.move(direction,step:step) else { return }
+                    do { try await Task.sleep(nanoseconds:RingDirection.pointerRepeatInterval) } catch { return }
+                }
+            }
             return
         }
+        let current = NSWorkspace.shared.frontmostApplication
+        // One physical press advances exactly one step. There is no repeat timer
+        // or scroll fallback if focus changes while the event is being prepared.
+        if !ringOnly, let front = current, let bundle = front.bundleIdentifier,
+           let show = SlideShowWindow(pid:front.processIdentifier,bundle:bundle) {
+            if !show.samePresentation(as:lastPresentation) { lastPresentation = show.rememberingTab() }
+            if !direction.vertical {
+                guard ringReady(down) else { return }
+                show.send(direction == .left ? .previous : .next)
+                return
+            }
+        }
+        guard let front = current, front.isActive, !front.isTerminated,
+              let bundle = front.bundleIdentifier else { return stop("没有可用的前台应用") }
         if !ringOnly, !direction.vertical,
            let text = ChatDelivery.focusedText(front.processIdentifier,skyPID:skyApp?.processIdentifier) {
             cancelReminder()
@@ -560,6 +808,113 @@ final class VoiceSender: ObservableObject {
         trusted && AXIsProcessTrusted() && !checkTapsOnly && !skyVoice && !skySilenceTest &&
         bluetooth.idleSince(time,remote:id)
     }
+    private func routePointerClick(_ edge:CenterReport.Edge, at time:Double) -> Bool {
+        if edge == .down {
+            pointerPress = nil
+            guard let id = dailyRemote, bottomReady(id,since:time),
+                  let front = NSWorkspace.shared.frontmostApplication,
+                  pointerMode || SlideShowWindow.isPowerPoint(front.bundleIdentifier),
+                  let point = DesktopPointer.location else { return false }
+            let playButton = SlideShowWindow.isPowerPoint(front.bundleIdentifier) ?
+                SlideShowWindow.powerPointPlayButton(pid:front.processIdentifier,at:point) : nil
+            guard pointerMode || playButton != nil else { return false }
+            if playButton == nil,
+               ChatDelivery.hasFocusedComposer(pid:front.processIdentifier) { return false }
+            pointerPress = (id,time,front.processIdentifier,point,playButton)
+            cancelReminder()
+            releases.disarmTap()
+            return true
+        }
+        guard let press = pointerPress else { return false }
+        if edge == .cancel { pointerPress = nil; return true }
+        guard edge.isCenterUp else { return false }
+        pointerPress = nil
+        guard BottomKey.switchesApp(down:press.time,up:time), bottomReady(press.id,since:press.time),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == press.pid,
+              let point = DesktopPointer.location, point == press.point else { return true }
+        if let button = press.playButton {
+            guard AXRead.same(SlideShowWindow.powerPointPlayButton(pid:press.pid,at:point),button) else { return true }
+        } else {
+            guard pointerMode else { return true }
+        }
+        if DesktopPointer.click(at:point), press.playButton != nil {
+            status("已点击 PowerPoint 放映",control:.white)
+        }
+        return true
+    }
+
+    private var overviewReady:Bool {
+        dailyActive && center.active && centerEnabled && enabled &&
+        trusted && AXIsProcessTrusted() && !checkTapsOnly && !checkingCenter &&
+        !testing && !skyVoice && !skySilenceTest
+    }
+    private func routeOverview(_ edge:CenterReport.Edge, at time:Double) -> Bool {
+        // A release captured by the overview must not become a chat send
+        // if the panel closed before that release reached the HID handler.
+        if edge.isCenterUp, let down = overviewWhiteDown {
+            overviewWhiteDown = nil
+            guard overviewReady, BottomKey.switchesApp(down:down,up:time) else { return true }
+            if overview.choose() { status("已选定窗口",control:.white) }
+            else { status("请先用圆环方向键选中窗口",control:.white) }
+            return true
+        }
+        if edge == .backUp, let down = overviewBackDown {
+            overviewBackDown = nil
+            if overviewReady, (0.025...0.65).contains(time-down), overview.dismiss() {
+                status("正在退出调度中心",control:.back)
+            }
+            return true
+        }
+        if edge == .bottomUp(.source), let down = overviewSourceDown {
+            overviewSourceDown = nil
+            if overviewReady, (0.025...0.65).contains(time-down), overview.dismiss() {
+                status("正在退出调度中心",control:.source)
+            }
+            return true
+        }
+        if edge == .cancel || edge == .backCancelled { overviewBackDown = nil }
+        if edge == .cancel { overviewSourceDown = nil }
+        if edge == .cancel { overviewWhiteDown = nil }
+        guard overviewReady else { return false }
+        if !overview.stillRoutesKeys() {
+            // Reacquire the live macOS surface after Space or focus changes.
+            switch edge {
+            case .ringDown, .backDown, .bottomDown(.source), .down:
+                guard overview.adoptVisibleOverview() else { return false }
+            default: return false
+            }
+        }
+        switch edge {
+        case .shortcut(.home):
+            _ = overview.dismiss()
+        case .backDown:
+            overviewBackDown = time
+        case .bottomDown(.source):
+            overviewSourceDown = time
+        case .ringDown(let direction):
+            if let name = overview.move(direction) {
+                status("选中窗口 · "+name,control:.ring)
+            } else { status("正在等待调度中心显示窗口",control:.ring) }
+        case .down:
+            overviewWhiteDown = time
+        case .cancel, .ringCancelled:
+            break
+        default: break
+        }
+        return true
+    }
+    private func activateRemoteApp(_ app:NSRunningApplication) {
+        guard RemoteAppOverview.eligible(app) else { return }
+        releases.cancel()
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            showFeigu()
+        } else {
+            status(app.activate(options:[]) ? "已请求切换应用" : "未能切换应用")
+        }
+    }
+    private func showFeigu() {
+        if !RemoteAppOverview.showFeigu() { status("未找到飞咕主窗口") }
+    }
     private func beginBottom(_ key:BottomKey, at down:Double) {
         cancelBack()
         releases.disarmTap()
@@ -567,47 +922,76 @@ final class VoiceSender: ObservableObject {
             noteTest(key.label+" 已识别 · 仅测试")
             return
         }
-        guard let id=dailyRemote, pairingTask==nil, down>=lastActivation, bottomReady(id,since:down) else {return}
+        guard let id=dailyRemote, pairingTask==nil else { return }
+        let checkTime = key == .source ? 0 : down
+        guard bottomReady(id,since:checkTime) else {
+            if key == .source && overviewReady { status("信号源键暂不可用 · 请等当前操作结束",control:.source) }
+            return
+        }
+        guard key == .source || down >= lastActivation else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let app:RemoteQuitApplication?
         switch key {
         case .source:
-            guard let target=RemoteQuitApplication() else {
-                status("当前应用无法退出 · 请先检查对话框")
-                return
+            app=RemoteQuitApplication()
+            if temporarilyHidden == nil {
+                status(app == nil ? "松手切回上一应用" : "短按切换应用 · 长按 1 秒暂时隐藏当前画面",control:.source)
             }
-            app=target
-            status("按满 1 秒松开 · 退出「\(target.name)」及其全部窗口")
         case .power:
             app=nil
-            status("按满 3 秒松开 · 在 Mac 确认忽略此遥控器")
+            status("按满 3 秒松开 · 在 Mac 确认忽略此遥控器",control:.power)
         }
-        bottomPress=(key,down,id,app)
+        bottomPress=(key,down,id,front,app)
     }
     private func endBottom(_ key:BottomKey, at up:Double) {
         defer {bottomPress=nil}
-        guard let hold=bottomPress,hold.key==key,hold.time>=lastActivation,
-              bottomReady(hold.id,since:hold.time) else {return}
+        guard let hold=bottomPress,hold.key==key,
+              bottomReady(hold.id,since:key == .source ? 0 : hold.time) else {return}
+        let sourceTap = key == .source && BottomKey.switchesApp(down:hold.time,up:up)
+        if sourceTap, restoreHiddenApplication(control:.source) { return }
+        guard key == .source || hold.time>=lastActivation else { return }
+        if sourceTap {
+            guard let front = hold.front, NSWorkspace.shared.frontmostApplication?.processIdentifier == front else { return }
+            let previous = recentApps.first {
+                $0.processIdentifier != front && RemoteAppOverview.eligible($0)
+            }
+            if let previous { activateRemoteApp(previous) }
+            else { status("还没有可切回的应用 · 请先切换一次",control:.source) }
+            return
+        }
         guard key.accepts(down:hold.time,up:up) else {
-            status(key.label+" · 时长不符，未操作")
+            status(key.label+" · 时长不符，未操作",control:key == .source ? .source : .power)
             return
         }
         switch key {
         case .source:
-            if let target=hold.app, target.requestQuit() {
+            if let target=hold.app, target.hideTemporarily() {
+                temporarilyHidden = target
                 releases.cancel()
-                status("已请求退出「\(target.name)」")
-            } else {status("未退出 · 请检查前台应用和保存提示")}
+                status("已暂时隐藏「\(target.name)」· 短按返回原画面",control:.source)
+            } else {status("当前应用无法隐藏 · 请检查前台窗口",control:.source)}
         case .power:
             openForgetPanel(remote:hold.id,since:hold.time)
         }
     }
+    private func restoreHiddenApplication(control:GuideButton) -> Bool {
+        guard let hidden = temporarilyHidden else { return false }
+        if hidden.restoreHidden() {
+            temporarilyHidden = nil
+            releases.cancel()
+            status("已请求恢复刚才的应用画面",control:control)
+        } else {
+            status("未能恢复刚才的窗口 · 可再短按重试",control:control)
+        }
+        return true
+    }
     private func openForgetPanel(remote id:UUID,since down:Double) {
         let name=bluetooth.connectedName(for:id)
         guard NSWorkspace.shared.open(RemoteBluetoothPanel.settingsURL) else {
-            status("请打开系统设置 → 蓝牙，选择已连接的遥控器")
+            status("请打开系统设置 → 蓝牙，选择已连接的遥控器",control:.power)
             return
         }
-        guard let name else {status("请在蓝牙中核对已连接的遥控器 · 未操作");return}
+        guard let name else {status("请在蓝牙中核对已连接的遥控器 · 未操作",control:.power);return}
         let bt=bluetooth
         pairingTask=Task { @MainActor [weak self] in
             defer {
@@ -619,10 +1003,10 @@ final class VoiceSender: ObservableObject {
                 arm:{ bt.expectPairingChange(id) })
             guard !Task.isCancelled else {return}
             guard opened else {
-                self?.status("请核对已连接的遥控器，在「显示细节」里选「忽略此设备」",duration:6)
+                self?.status("请核对已连接的遥控器，在「显示细节」里选「忽略此设备」",duration:6,control:.power)
                 return
             }
-            self?.status("请在 Mac 确认忽略此遥控器 · 再次使用需重新配对",duration:6)
+            self?.status("请在 Mac 确认忽略此遥控器 · 再次使用需重新配对",duration:6,control:.power)
             // Cancellation leaves reconnection policy and all saved choices intact.
             for _ in 0..<120 {
                 do { try await Task.sleep(nanoseconds:1_000_000_000) } catch {return}
@@ -648,6 +1032,11 @@ final class VoiceSender: ObservableObject {
             noteTest("返回键 已按下 · 只测时长")
             return
         }
+        if temporarilyHidden != nil, let id = dailyRemote, bottomReady(id,since:0) {
+            hiddenReturnBackDown = down
+            return
+        }
+        hiddenReturnBackDown = nil
         guard let app = frontForBack(since:down) else {
             if dailyActive && enabled && !checkTapsOnly && releases.count > 0 { status(UndoIssue.busy.rawValue) }
             return
@@ -690,6 +1079,13 @@ final class VoiceSender: ObservableObject {
     }
     private func endBack(at up:Double) {
         defer { cancelBack() }
+        if let down = hiddenReturnBackDown {
+            hiddenReturnBackDown = nil
+            if let id = dailyRemote, (0.025...0.65).contains(up-down), bottomReady(id,since:0) {
+                _ = restoreHiddenApplication(control:.back)
+            }
+            return
+        }
         guard let down = backGesture.start else { return }
         if checkingCenter && !enabled && frontTest {
             if case .test(let duration) = backGesture.finish(.test,at:up) {
@@ -762,6 +1158,32 @@ final class VoiceSender: ObservableObject {
               enabled, idleForDaily, bluetooth.canSwitchApp else { return }
         runShortcut(.netflix)
     }
+    private func pointToPowerPointPlay(after activation:Double,pid:pid_t) {
+        guard dailyActive, !checkTapsOnly, !ringOnly, let initial = DesktopPointer.location else { return }
+        Task { @MainActor [weak self] in
+            for _ in 0..<3 {
+                do { try await Task.sleep(nanoseconds:110_000_000) } catch { return }
+                guard let self, self.lastActivation == activation, let id = self.dailyRemote,
+                      self.bottomReady(id,since:0),
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                      let cursor = DesktopPointer.location,
+                      hypot(cursor.x-initial.x,cursor.y-initial.y) < 8 else { return }
+                if SlideShowWindow.pointToPowerPointPlay(pid:pid) { return }
+            }
+        }
+    }
+    private func runHeldShortcut(_ key:RemoteShortcut,since release:Double) {
+        guard let id=dailyRemote, bottomReady(id,since:release) else { return }
+        switch key {
+        case .home:
+            pointerMode.toggle()
+            status(pointerMode ? "鼠标模式 · 圆环移动 · 白键点击" : "鼠标模式已关闭 · 圆环恢复原操作",control:.home)
+        case .youtube:
+            let returned = lastPresentation?.returnToPresentation() == true || SlideShowWindow.returnToOpenPowerPoint()
+            status(returned ? "已请求返回 PPT" : "没有找到可返回的已打开 PPT",control:.youtube)
+        case .netflix: break
+        }
+    }
     private func runShortcut(_ key:RemoteShortcut) {
         if checkingCenter {
             if frontTest && !enabled { noteTest(key.name + " 短按 ✓") }
@@ -777,18 +1199,10 @@ final class VoiceSender: ObservableObject {
         }
         if key == .home {
             guard homeAvailable, idleForDaily else { return }
-            // Let the system toggle its own overview. Never inject a shortcut
-            // into the frontmost editor or guess which Space is visible.
-            let overview = URL(fileURLWithPath:"/System/Applications/Mission Control.app",isDirectory:true)
-            guard NSWorkspace.shared.open(overview) else {
-                status("无法打开调度中心")
-                return
-            }
+            guard overview.open() else { status("无法打开调度中心",control:.home); return }
             cancelReminder()
             releases.cancel()
-            indicator.hide()
-            lastFeedbackUntil = 0
-            label = "主页键 · 调度中心"
+            status("调度中心 · 圆环四向选窗口，白键打开",control:.home)
             return
         }
         if skyVoice {
@@ -800,42 +1214,28 @@ final class VoiceSender: ObservableObject {
         }
         if key == .netflix { netflixStatus = "Netflix 已识别，正在定位 Skydive" }
         releases.cancel()
-        let front = NSWorkspace.shared.frontmostApplication
-        var destination = ChatTarget.skyBundle
         if key == .youtube {
-            let available = ChatTarget.shortcutOrder.filter { bundle in
-                guard let app = runningAI(bundle) else { return false }
-                return !ChatTarget.browsers.contains(bundle) ||
-                    ChatDelivery.selectedChatPage(app.processIdentifier,bundle:bundle) != nil
-            }
-            let current = skyApp.map { ChatDelivery.skyFocused($0.processIdentifier) } == true
-                ? ChatTarget.skyBundle : front?.bundleIdentifier
-            guard let next = ChatTarget.nextAI(available:available,current:current) else {
-                status("没有其他可切换的 AI。请先打开客户端或把聊天页放在浏览器前台。")
-                return
-            }
-            destination = next
+            if RemoteAppOverview.minimizeFeiguIfFrontmost() { status("已收起飞咕窗口",control:.youtube) }
+            else if RemoteAppOverview.showFeigu() { status("已请求打开飞咕",control:.youtube) }
+            else { status("未找到飞咕主窗口",control:.youtube) }
+            return
         }
-        guard let app = runningAI(destination), bluetooth.canSwitchApp,
-              front?.processIdentifier == NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-            let reason = runningAI(destination) == nil && destination == ChatTarget.skyBundle
-                ? "未找到正在运行的 Skydive，请先打开浮窗" : "当前窗口已变化，未切换"
-            if key == .netflix { netflixStatus = reason }
+        guard let app = runningAI(ChatTarget.skyBundle) else {
+            let reason = "未找到正在运行的 Skydive，请先打开浮窗"
+            netflixStatus = reason
             status(reason)
             return
         }
-        if destination == ChatTarget.skyBundle {
-            if key == .netflix && dailyActive && (!checkTapsOnly || skySilenceTest) {
-                enterSkyVoice(app)
-                return
-            }
+        if dailyActive && (!checkTapsOnly || skySilenceTest) {
+            enterSkyVoice(app)
+        } else {
             let token = generation
             task = Task { [weak self] in
                 guard let self, self.generation == token, !Task.isCancelled else { return }
                 do {
                     _ = try await self.prepareSky(allowDraft:true, shortcut:true)
                     if token == self.generation {
-                        if key == .netflix { self.netflixStatus = "Netflix 已聚焦 Skydive" }
+                        self.netflixStatus = "Netflix 已聚焦 Skydive"
                         self.cancel("已聚焦 Skydive · 未输入")
                     }
                 } catch {
@@ -847,21 +1247,12 @@ final class VoiceSender: ObservableObject {
                         case .draft, .unsafeTarget: reason = "切换时窗口或草稿已改变，已停止"
                         default: reason = "Skydive 浮窗未获得焦点，请确认输入框未被遮挡"
                         }
-                        if key == .netflix { self.netflixStatus = reason }
+                        self.netflixStatus = reason
                         self.cancel(reason)
                     }
                 }
             }
-            return
         }
-        let name: String
-        if ChatTarget.browsers.contains(destination) {
-            guard let page = ChatDelivery.selectedChatPage(app.processIdentifier,bundle:destination) else {
-                status("浏览器已切换页面，未操作"); return
-            }
-            name = page.rawValue + " 网页"
-        } else { name = app.localizedName ?? "AI" }
-        status(app.activate(options:[]) ? "已请求切换到 " + name : "未能切换，请先显示目标窗口")
     }
     private func runningAI(_ bundle:String) -> NSRunningApplication? {
         let found = NSRunningApplication.runningApplications(withBundleIdentifier:bundle).filter { !$0.isTerminated }
@@ -1079,11 +1470,12 @@ final class VoiceSender: ObservableObject {
         check?.invalidate()
         check = nil
     }
-    private func status(_ text:String, temporary:Bool = true, duration:Double = 3.6) {
+    private func status(_ text:String, temporary:Bool = true, duration:Double = 4, control:GuideButton? = nil) {
         cancelReminder()
         if dailyActive { lastFeedbackUntil = uptime() + 3.6 }
         label = text
-        indicator.show(text,temporary:temporary,duration:duration)
+        let recent = physicalFeedback.flatMap { uptime()-$0.time < 2 ? $0.control : nil }
+        indicator.show(text,temporary:temporary,duration:duration,control:control ?? recent)
     }
     private func cancel(_ reason:String) { reset(); status(reason) }
     // The ordinary check is read-only. The separate sample cannot call deliver().
@@ -1171,7 +1563,18 @@ final class VoiceSender: ObservableObject {
         return true
     }
     private func stopCenter(keepBack:Bool = false) {
+        cancelHome()
+        homeBlockedUntil = 0
+        screenshot.cancel()
         bottomPress=nil
+        pointerPress=nil
+        temporarilyHidden=nil
+        soundPress=nil
+        overview.close()
+        overviewWhiteDown=nil
+        overviewBackDown=nil
+        overviewSourceDown=nil
+        hiddenReturnBackDown=nil
         pairingTask?.cancel()
         pairingTask=nil
         stopRing()
@@ -1186,6 +1589,8 @@ final class VoiceSender: ObservableObject {
             reset()
             enabled = false
             dailyRemote = nil
+            pointerMode = false
+            lastPresentation = nil
             bluetooth.setSending(false)
             browser.stop()
             indicator.hide()
@@ -2166,7 +2571,7 @@ struct SendControls:View {
                 Spacer()
                 if sender.enabled || sender.shortcutsOnly {
                     if sender.centerEnabled {
-                        Text(fg("Netflix 聚焦 Skydive · YouTube 切换 AI")).font(.callout).foregroundStyle(.secondary)
+                        Text(fg("Netflix 聚焦 Skydive · YouTube 打开飞咕")).font(.callout).foregroundStyle(.secondary)
                     }
                     Button(fg(sender.shortcutsOnly ? "停用快捷键" : sender.centerEnabled ? "停用中键" : "启用白色中键")) {
                         sender.toggleCenter()
@@ -2175,7 +2580,7 @@ struct SendControls:View {
                 } else {
                     Button(fg("仅启用切换")) { sender.startShortcutsOnly() }
                         .disabled(!ready || busy || preview || sender.testing)
-                        .help(fg("Netflix 聚焦 Skydive，YouTube 切换 AI，其他普通键暂停。"))
+                        .help(fg("Netflix 聚焦 Skydive，YouTube 打开飞咕，其他普通键暂停。"))
                 }
             }.frame(minHeight:40)
         }

@@ -147,13 +147,14 @@ private extension GuideButton {
         case .black: return "黑键 · 语音听写"
         case .white: return "白色中键 · 确认"
         case .ring: return "圆环 · 翻页与滚动"
-        case .home: return "主页 · 调度中心"
+        case .home: return "主页 · 选窗、截图和鼠标"
         case .back: return "返回 · 撤销与退出放映"
-        case .mute: return "静音 · 保存录音"
+        case .mute: return "静音 · 控制声音与保存录音"
         case .netflix: return "Netflix · Skydive"
-        case .youtube: return "YouTube · 切换 AI"
+        case .youtube: return "YouTube · 显示或收起飞咕"
         case .power: return "电源 · 解除配对"
-        case .source: return "信号源 · 退出当前应用"
+        case .source: return "信号源 · 切换或隐藏应用"
+        case .volume: return "侧边音量键 · 音量与缩放"
         }
     }
     func detail(checkOnly:Bool, skyVoice:Bool, silenceTest:Bool) -> String {
@@ -163,9 +164,8 @@ private extension GuideButton {
             case .black: return "长按到「正在听」再说，松开断声。下一句再长按黑键。"
             case .white: return "提示留有本次语音文字时，核对后短按确认。已获回应就不用按。"
             case .netflix: return "已进入语音模式。继续说请长按黑键，再按 Netflix 会退出。"
-            case .home,.ring,.back,.power,.source: return "实时语音期间暂停此键。退出麦克风后恢复。"
-            case .youtube: return "退出 Skydive 语音，切换到另一个已打开的 AI。"
-            case .mute: break
+            case .home,.ring,.back,.power,.source,.volume,.mute: return "实时语音期间暂停此键。退出麦克风后恢复。"
+            case .youtube: return "退出 Skydive 语音，打开飞咕主窗口。"
             }
         }
         if checkOnly {
@@ -174,21 +174,23 @@ private extension GuideButton {
             case .black: return "按住说话，松开填入草稿。短按只核对，不发送。"
             case .netflix: return "核对期间仅聚焦 Skydive 浮窗，不打开麦克风。"
             case .back: return "核对期间短按不撤销。按住 1 秒后松开，最小化窗口。"
-            case .ring, .home, .power, .source: return "核对期间暂停。点「结束核对」后恢复日常操作。"
+            case .mute: return "核对期间不改变音量。录音时长按 2 秒停止并保存。"
+            case .ring, .home, .power, .source, .volume: return "核对期间暂停。点「结束核对」后恢复日常操作。"
             default: break
             }
         }
         switch self {
         case .black: return "点好光标，按住说话，松开插入。短按确认未改的纯听写。"
-        case .white: return "短按发送当前聊天正文，含手打内容。按住 2 秒开始录音。"
+        case .white: return "焦点在聊天输入框时，短按确认发送。鼠标模式下，其他位置短按点击指针。指针停在 PowerPoint 放映键上时短按开始放映。普通模式按住 2 秒录音。"
         case .ring: return "PowerPoint 或 Codex 全屏放映时左右翻页。聊天时左右移光标，上下滚动。"
-        case .home: return "轻按展开所有窗口和桌面，再按一次收起。"
+        case .home: return "短按打开调度中心，圆环选窗、白键打开。双击复制整屏，按 ⌘V 粘贴。长按 1.2 秒切换鼠标模式。"
         case .back: return "短按退出 PPT 放映。聊天时短按撤听写或删一字，长按 1 秒最小化。"
-        case .mute: return "白键录音后，按住静音键 2 秒，停止并保存 WAV。"
+        case .mute: return "短按切换 Mac 静音。录音时长按 2 秒停止并保存，短按不影响录音和声音。"
         case .netflix: return "先显示 Skydive 浮窗，再轻按一次进入语音。长按黑键，等「正在听」再说。"
-        case .youtube: return "短按轮换已经打开的 AI 应用和聊天网页。"
+        case .youtube: return "短按显示或收起飞咕。长按约 1.2 秒返回已打开的 PPT。"
         case .power: return "按满 3 秒松开，在 Mac 确认忽略此遥控器。下次使用需重新配对。"
-        case .source: return "按满 1 秒松开，退出前台应用。所有窗口都会关闭，保存提示由你确认。"
+        case .source: return "短按切回上一应用。按满 1 秒松手隐藏当前应用，再短按回到刚才的画面。"
+        case .volume: return "轻按调节 Mac 音量。按住 0.6 秒再松手，放大或缩小画面，音量不变。"
         }
     }
 }
@@ -201,6 +203,9 @@ struct RemoteGuide:View {
     private let buttons = GuideButton.allCases
     private var checking:Bool { sender.checkTapsOnly && !sender.ringOnly && !sender.skySilenceTest }
     private func detail(_ button:GuideButton) -> String {
+        if button == .ring && sender.pointerMode && sender.homeAvailable {
+            return "轻按微调指针，按住加速，松手即停。长按主页键 1.2 秒退出鼠标模式。"
+        }
         if button == .netflix && sender.skyVoice && !sender.checkTapsOnly &&
            sender.skyRelayDetected && !sender.skyRelayAllowed && !sender.remembersSkyRelay {
             return "确认只有 Skydive 在用麦克风，再长按 Netflix 2 秒松开，记住此遥控器。"
@@ -312,6 +317,7 @@ private struct RemoteFace:View {
                 case .power: Image(systemName:"power")
                 case .source: Image(systemName:"rectangle.portrait.and.arrow.forward")
                 case .mute: Image(systemName:"speaker.slash.fill")
+                case .volume: Image(systemName:"plusminus")
                 case .youtube: Text("YouTube").font(.system(size:7*scale,weight:.heavy)).minimumScaleFactor(0.8)
                 case .netflix: Text("NETFLIX").font(.system(size:7*scale,weight:.black)).foregroundStyle(Color(red:0.81,green:0.05,blue:0.09))
                 }
@@ -343,6 +349,7 @@ private struct RemoteFace:View {
             cap(.youtube,43,233);cap(.netflix,97,233)
             Capsule().fill(Color.black.opacity(0.03)).frame(width:84*scale,height:27*scale).position(x:70*scale,y:279*scale)
             cap(.power,43,279,28);cap(.source,97,279,28)
+            cap(.volume,128,108,19)
             Capsule().fill(Color(white:0.39)).frame(width:6*scale,height:3*scale).position(x:70*scale,y:279*scale)
             Circle().fill(Color(white:0.84)).frame(width:4*scale,height:4*scale).position(x:70*scale,y:327*scale)
         }.font(.system(size:12*scale,weight:.semibold)).foregroundStyle(Color(white:0.28))

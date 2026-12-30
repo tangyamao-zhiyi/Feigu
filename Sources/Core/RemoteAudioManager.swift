@@ -113,8 +113,8 @@ final class RemoteAudioManager {
     func center(_ edge:CenterReport.Edge, at t:Double) {
         lastTapCheck = nil
         switch edge {
-        case .ringDown, .ringUp, .ringCancelled, .bottomDown, .bottomUp: return
-        case .shortcut, .ignoredShortcut, .netflixHeld, .backDown, .backUp, .backCancelled: return
+        case .ringDown, .ringUp, .ringCancelled, .bottomDown, .bottomUp, .zoom, .zoomUp: return
+        case .homeDown, .shortcut, .shortcutHeld, .ignoredShortcut, .netflixHeld, .backDown, .backUp, .backCancelled: return
         case .muteDown:
             if recordingLatched && take?.muteDown == nil { take?.muteDown = t }
         case .muteUp:

@@ -20,30 +20,106 @@ final class CenterKeyHID {
     }
     func stop(){ active = false; parser = CenterReport() }
     func key(_ value:UInt8,_ t:Double) {
+        report(1,[1,value,0],t)
+    }
+    func report(_ id:UInt32,_ bytes:[UInt8],_ t:Double) {
         precondition(active)
-        if let change = parser.accept(id:1,data:[1,value,0],at:t) { edge?(change,t) }
+        if let change = parser.accept(id:id,data:bytes,at:t) { edge?(change,t) }
     }
 }
 @MainActor final class VoiceIndicator {
-    func show(_ label:String,temporary:Bool,recording:Bool = false,duration:Double = 3.6){}
+    func show(_ label:String,temporary:Bool,recording:Bool = false,duration:Double = 4,
+              control:GuideButton? = nil){}
     func hide(){}
+}
+/// Count capture requests without accessing the screen or general clipboard.
+@MainActor final class QuickScreenshot {
+    static var opened = 0
+    func begin(valid:@escaping () -> Bool, finished:@escaping (String)->Void) {
+        guard valid() else { return }
+        Self.opened += 1
+        finished("整屏已复制 · 按 ⌘V 粘贴")
+    }
+    func cancel() {}
 }
 final class NSRunningApplication:NSObject {
     static var switches = 0
+    static var lastSwitch:pid_t?
     static var sky:NSRunningApplication?
     static func runningApplications(withBundleIdentifier id:String)->[NSRunningApplication] {
         if id == ChatTarget.skyBundle, let sky { return [sky] }
         return id == "com.openai.chat" ? [NSRunningApplication()] : []
     }
-    let processIdentifier:pid_t = 1900
+    let processIdentifier:pid_t
+    init(pid:pid_t = 1900) { processIdentifier = pid }
     var bundleIdentifier:String? = "simulated.nonchat"
-    let isActive = true, isFinishedLaunching = true, isTerminated = false, isHidden = false
+    let isActive = true, isFinishedLaunching = true, isTerminated = false
+    var isHidden = false
     let activationPolicy:NSApplication.ActivationPolicy = .regular
     let localizedName:String? = "Simulation"
-    func activate(options:NSApplication.ActivationOptions)->Bool { Self.switches += 1;return true }
+    func activate(options:NSApplication.ActivationOptions)->Bool {
+        Self.switches += 1
+        Self.lastSwitch = processIdentifier
+        return true
+    }
     var quitRequests=0
+    var hideRequests=0
     func terminate()->Bool {quitRequests+=1;return true}
-    func unhide(){}
+    func hide()->Bool {hideRequests+=1;isHidden=true;return true}
+    func unhide()->Bool {isHidden=false;return true}
+}
+@MainActor final class RemoteAppOverview {
+    static var opensFeigu = 0
+    static var feiguIsFrontmost = false
+    private(set) var isOpen = false
+    private var candidates = [NSRunningApplication]()
+    private var selected:Int?
+    static func eligible(_ app:NSRunningApplication) -> Bool { !app.isTerminated }
+    static func showFeigu() -> Bool { opensFeigu += 1; feiguIsFrontmost = true; return true }
+    static func minimizeFeiguIfFrontmost() -> Bool {
+        guard feiguIsFrontmost else { return false }
+        feiguIsFrontmost = false
+        return true
+    }
+    func open() -> Bool {
+        NSWorkspace.shared.overviewRequests += 1
+        let candidates = NSWorkspace.shared.runningApplications
+        guard NSWorkspace.shared.overviewAvailable, !candidates.isEmpty else { return false }
+        self.candidates = candidates
+        selected = nil
+        isOpen = true
+        return true
+    }
+    func stillRoutesKeys() -> Bool { isOpen }
+    func adoptVisibleOverview() -> Bool { isOpen }
+    func close() { isOpen = false; candidates.removeAll() }
+    func dismiss() -> Bool { close(); return true }
+    func move(_ direction:RingDirection) -> String? {
+        let points = candidates.indices.map { index in
+            CGPoint(x:(index % 2) * 300,y:(index / 2) * 220)
+        }
+        guard let index = MissionControlNavigation.next(direction,from:selected,in:points) else { return nil }
+        selected = index
+        return candidates[index].localizedName
+    }
+    func choose() -> Bool {
+        guard let selected, candidates.indices.contains(selected) else { return false }
+        let app = candidates[selected]
+        close()
+        return app.activate(options:[])
+    }
+}
+@MainActor enum MacSoundKey {
+    case mute, louder, quieter
+    static var sent:[MacSoundKey] = []
+    func press() -> Bool { Self.sent.append(self); return true }
+}
+@MainActor enum RemoteZoomAction {
+    static var actions = [VolumeZoom]()
+    static func perform(_ direction:VolumeZoom, app:NSRunningApplication) -> Bool {
+        actions.append(direction)
+        return true
+    }
 }
 @MainActor final class SkyRenderer:SkyOutput {
     static var state = SkyInputState.ready
@@ -66,15 +142,37 @@ final class NSRunningApplication:NSObject {
 @MainActor struct SlideShowWindow {
     static var active=false
     static var sent=[SlideShowCommand]()
+    static var restores=0
     let token=FocusedWindow.number
     let bundle:String
     init?(pid:pid_t,bundle:String) {
         guard Self.active && NSWorkspace.shared.processIdentifier == pid else { return nil }
         self.bundle=bundle
     }
+    func samePresentation(as other:Self?) -> Bool { other?.token == token && other?.bundle == bundle }
+    func rememberingTab() -> Self { self }
+    func returnToPresentation() -> Bool { Self.restores+=1; return true }
+    static func returnToOpenPowerPoint() -> Bool { false }
+    static var playLocations = [pid_t]()
+    static var playButton:AXUIElement?
+    static func powerPointPlayButton(pid:pid_t, at point:CGPoint) -> AXUIElement? { playButton }
+    static func isPowerPoint(_ id:String?) -> Bool { id == "com.microsoft.Powerpoint" }
+    static func pointToPowerPointPlay(pid:pid_t) -> Bool { playLocations.append(pid); return true }
     func send(_ command:SlideShowCommand) {
         guard Self.active, granted, token==FocusedWindow.number,NSWorkspace.shared.bundleIdentifier==bundle else { return }
         Self.sent.append(command)
+    }
+}
+@MainActor enum DesktopPointer {
+    static let location:CGPoint? = CGPoint(x:80,y:120)
+    static var moves = [RingDirection]()
+    static var steps = [CGFloat]()
+    static var clicks = [CGPoint]()
+    static func click(at point:CGPoint) -> Bool { clicks.append(point); return true }
+    static func move(_ direction:RingDirection,step:CGFloat) -> Bool {
+        moves.append(direction)
+        steps.append(step)
+        return true
     }
 }
 @MainActor final class RingWindow {
@@ -112,6 +210,8 @@ final class NSWorkspace {
     static let applicationUserInfoKey = "app"
     var notificationCenter = NotificationCenter()
     var frontmostApplication:NSRunningApplication? = NSRunningApplication()
+    var otherApps = [NSRunningApplication]()
+    var runningApplications:[NSRunningApplication] { (frontmostApplication.map { [$0] } ?? []) + otherApps }
     var processIdentifier:pid_t { frontmostApplication?.processIdentifier ?? -1 }
     var bundleIdentifier:String? { frontmostApplication?.bundleIdentifier }
     var overviewRequests = 0
@@ -208,8 +308,11 @@ func check(_ success:Bool,_ label:String) {
         check(sender.mode == .draftOnly && !sender.sendToSky && !sender.sendToCodex,"daily black release is draft only")
         sender.setTapCheck(true)
         check(sender.checkTapsOnly && sender.enabled && sender.mode == .draftOnly,"daily diagnostic keeps draft mode and locks both confirmation keys")
-        hid.key(10,0.1);hid.key(0,0.3)
+        hid.key(10,0.1);hid.key(0,0.2);hid.key(10,0.27);hid.key(0,0.36)
         check(NSWorkspace.shared.overviewRequests == 0,"tap verification cannot open Mission Control")
+        hid.key(8,0.4);hid.key(0,0.55)
+        hid.key(12,0.6);hid.key(0,0.74)
+        check(QuickScreenshot.opened == 0 && MacSoundKey.sent.isEmpty,"tap verification cannot capture or adjust sound")
         sender.setTapCheck(false)
         check(!sender.checkTapsOnly && bt.armed && !bt.recording,"end tap check without persisting a new mode or starting audio")
         sender.setMode(.normal); sender.setSkySending(true); sender.setCodexSending(true)
@@ -230,13 +333,18 @@ func check(_ success:Bool,_ label:String) {
         check(bt.recording && model.state.savingAudio && holds == 1 && taps == 1,"white at two seconds latches WAV recording with no AI clip or tap")
         model.setDaily(false)
         check(model.dailyRequested && sender.dailyActive && bt.recording,"turning the mode off cannot silently truncate an active recording")
-        hid.key(10,5.25);hid.key(0,5.45)
-        check(NSWorkspace.shared.overviewRequests == 0 && bt.recording,"Home leaves a live recording alone")
+        hid.key(10,5.25);hid.key(0,5.35);hid.key(10,5.45);hid.key(0,5.55)
+        check(NSWorkspace.shared.overviewRequests == 0 && QuickScreenshot.opened == 0 && bt.recording,
+              "double Home leaves a live recording and clipboard alone")
         hid.key(14,5.9);hid.key(0,6.0)
         check(NSRunningApplication.switches == 0,"shortcuts blocked while recording")
+        hid.key(8,6.01);hid.key(0,6.07);await drain()
+        check(bt.recording && QuickScreenshot.opened == 0 && MacSoundKey.sent.isEmpty,
+              "short Mute during recording leaves playback, recording and clipboard alone")
         hid.key(8,6.1);bt.step(8.1);hid.key(0,8.2);await drain()
         let files = try FileManager.default.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil)
-        check(!bt.recording && files.count == 1,"mute at two seconds ends one synthetic WAV")
+        check(!bt.recording && files.count == 1 && QuickScreenshot.opened == 0 && MacSoundKey.sent.isEmpty,
+              "mute at two seconds ends one synthetic WAV without a screenshot or sound change")
         let wave = try Data(contentsOf:files[0])
         check(wave.count == 44+32*512 && wave.prefix(4) == Data("RIFF".utf8),"saved WAV contains only the white microphone stream")
         bt.simulateAudio(white:false,at:9); await drain()
@@ -244,7 +352,8 @@ func check(_ success:Bool,_ label:String) {
         hid.key(15,10);hid.key(0,10.2)
         check(sender.netflixStatus.contains("Skydive"),"Netflix routed to Skydive lookup")
         hid.key(14,11);hid.key(0,11.2)
-        check(NSRunningApplication.switches == 1,"YouTube reaches simulated app switch without changing modes")
+        check(RemoteAppOverview.opensFeigu == 1 && NSRunningApplication.switches == 0,
+              "YouTube shows Feigu without switching to another AI")
         let now = uptime()
         hid.key(11,now);hid.key(0,now+0.25)
         check(FocusedWindow.minimized.isEmpty,"short back never minimizes")
@@ -283,8 +392,13 @@ func check(_ success:Bool,_ label:String) {
         check(pairing.expectPairingChange(id) && !pairing.pairingLossFake(UUID()) &&
               pairing.pairingLossFake(id) && launch.target==nil && launch.enabled,
               "confirmed disconnection prevents retry for this target without disabling automatic connections")
+        // The ring scenario starts on a regular window with no focused editor.
+        let restoreChat = SimulatedChat.preserveEditor()
+        let initialBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         try await afterRecording(dir:dir)
         try await skyVoice(dir:dir)
+        restoreChat()
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier = initialBundle
         try await ring(dir:dir)
     }
     @MainActor static func ring(dir:URL) async throws {
@@ -383,59 +497,338 @@ func check(_ success:Bool,_ label:String) {
         SlideShowWindow.active=false
         SimulatedWindow.closeFixture()
         let quits=app.quitRequests
+        let hides=app.hideRequests
         let requests=NSWorkspace.shared.bluetoothRequests
         func holdKey(_ code:UInt8,_ t:Double,_ duration:Double) {hid.key(code,t);hid.key(0,t+duration)}
         holdKey(17,stamp+12,0.85)
         holdKey(1,stamp+14,2.85)
-        check(app.quitRequests==quits && SimulatedWindow.closedWindows==0 && NSWorkspace.shared.bluetoothRequests==requests,
+        check(app.quitRequests==quits && app.hideRequests==hides && SimulatedWindow.closedWindows==0 && NSWorkspace.shared.bluetoothRequests==requests,
               "short presses leave apps and pairing alone")
         hid.key(17,stamp+18)
         let otherApp=NSRunningApplication()
         NSWorkspace.shared.frontmostApplication=otherApp
         hid.key(0,stamp+19)
-        check(app.quitRequests==quits && otherApp.quitRequests==0,"changed front app cancels the quit request")
+        check(app.hideRequests==hides && otherApp.hideRequests==0,"changed front app cancels the hide request")
         NSWorkspace.shared.frontmostApplication=app
         hid.key(17,stamp+20);hid.key(17,stamp+21)
-        check(app.quitRequests==quits,"held source key waits for release")
+        check(app.hideRequests==hides,"held source key waits for release")
         hid.key(0,stamp+21.2);hid.key(0,stamp+21.3)
         holdKey(1,stamp+22,3.0)
         let count=sender.ringOnly ? 0 : 1
-        check(app.quitRequests==quits+count && SimulatedWindow.closedWindows==0 && NSWorkspace.shared.bluetoothRequests==requests+count,
-              sender.ringOnly ? "bottom actions blocked during ring-only tests" : "one app quit and one Settings request from full holds")
+        check(app.quitRequests==quits && app.hideRequests==hides+count &&
+              SimulatedWindow.closedWindows==0 && NSWorkspace.shared.bluetoothRequests==requests+count,
+              sender.ringOnly ? "bottom actions blocked during ring-only tests" : "one app hide and one Settings request from full holds")
         if !sender.ringOnly {
+            NSWorkspace.shared.frontmostApplication=nil
+            holdKey(17,stamp+24,0.16)
+            check(NSRunningApplication.lastSwitch == app.processIdentifier && !app.isHidden &&
+                  app.quitRequests == quits && SimulatedWindow.raisedWindows==1,
+                  "a source tap after focus loss raises the exact hidden window")
+            NSWorkspace.shared.frontmostApplication=app
             sender.setTapCheck(true)
             holdKey(17,stamp+26,1.2);holdKey(1,stamp+28,3.1)
-            check(app.quitRequests==quits+1 && SimulatedWindow.closedWindows==0 && NSWorkspace.shared.bluetoothRequests==requests+1,
+            check(app.hideRequests==hides+1 && app.quitRequests==quits &&
+                  SimulatedWindow.closedWindows==0 && NSWorkspace.shared.bluetoothRequests==requests+1,
                   "bottom actions blocked in tap-check mode")
             sender.setTapCheck(false)
+            holdKey(17,stamp+32,1.2)
+            NSWorkspace.shared.frontmostApplication=otherApp
+            holdKey(11,stamp+34,0.14)
+            check(!app.isHidden && NSRunningApplication.lastSwitch == app.processIdentifier &&
+                  SimulatedWindow.raisedWindows==2 && sender.label.contains("已请求恢复刚才的应用画面"),
+                  "short Back also restores the app hidden by the Input key")
+            NSWorkspace.shared.frontmostApplication=app
         }
         SimulatedWindow.closeFixture(false)
         app.bundleIdentifier=originalBundle
         let beforeDisconnect = RingWindow.moves.count
         let workspace = NSWorkspace.shared, initial = workspace.overviewRequests, start = uptime()
+        let switchesBeforeOverview = NSRunningApplication.switches
+        if !sender.ringOnly {
+            let before = QuickScreenshot.opened
+            holdKey(10,start-0.98,0.09)
+            hid.key(10,start-0.74);hid.key(10,start-0.70)
+            check(workspace.overviewRequests == initial && QuickScreenshot.opened == before,
+                  "the first Home tap waits without flashing Mission Control")
+            hid.key(0,start-0.60);hid.key(0,start-0.59)
+            holdKey(10,start-0.48,0.08)
+            try await Task.sleep(nanoseconds:420_000_000)
+            check(workspace.overviewRequests == initial && QuickScreenshot.opened == before+1 &&
+                  !sender.pointerMode && !bt.recording && SimulatedChat.keys == keys,
+                  "two Home taps copy one screen and a stray third tap cannot open the overview or send")
+        }
+        let shots = QuickScreenshot.opened
         hid.key(10,start);hid.key(10,start+0.1)
         check(workspace.overviewRequests == initial,"Home waits until release")
         hid.key(0,start+0.2);hid.key(0,start+0.21)
         if sender.ringOnly {
             check(workspace.overviewRequests == initial,"ring-only mode ignores Home")
         } else {
-            check(workspace.overviewRequests == initial+1,"Home dispatches one system overview request on release")
-            hid.key(10,start+1);hid.key(0,start+1.2)
-            check(workspace.overviewRequests == initial+2,"second discrete Home tap requests the system toggle again")
+            try await Task.sleep(nanoseconds:420_000_000)
+            check(workspace.overviewRequests == initial+1 && QuickScreenshot.opened == shots,
+                  "one Home tap opens native Mission Control after the double-tap window")
+            holdKey(10,start+0.5,0.07)
+            holdKey(10,start+0.65,0.08)
+            check(QuickScreenshot.opened == shots+1 && workspace.overviewRequests == initial+1 &&
+                  NSRunningApplication.switches == switchesBeforeOverview,
+                  "double Home captures Mission Control without selecting or switching windows")
+            hid.key(10,start+1.1);hid.key(0,start+1.2)
+            try await Task.sleep(nanoseconds:420_000_000)
+            check(workspace.overviewRequests == initial+1,"second discrete Home tap closes the overview")
             workspace.overviewAvailable = false
             hid.key(10,start+2);hid.key(0,start+2.2)
-            check(workspace.overviewRequests == initial+3 && sender.label.contains("无法打开调度中心"),
-                  "unavailable overview reports failure without a fallback shortcut")
+            try await Task.sleep(nanoseconds:420_000_000)
+            check(workspace.overviewRequests == initial+2 && sender.label.contains("无法打开调度中心"),
+                  "unavailable overview reports that it could not open")
             workspace.overviewAvailable = true
             granted = false
             hid.key(10,start+3);hid.key(0,start+3.2)
             granted = true
-            check(workspace.overviewRequests == initial+3,"Home is blocked when accessibility is revoked")
+            check(workspace.overviewRequests == initial+2,"Home is blocked when accessibility is revoked")
         }
         check(keys == SimulatedChat.keys && clicks == SimulatedChat.clicks && !bt.recording &&
-              switches == NSRunningApplication.switches && beforeDisconnect == RingWindow.moves.count &&
+              switchesBeforeOverview == NSRunningApplication.switches && beforeDisconnect == RingWindow.moves.count &&
               sender.dailyActive && sender.whiteFolder == dir,
               "Home never types, confirms, scrolls, records, switches AI or changes the daily profile")
+        if !sender.ringOnly {
+            let other = NSRunningApplication(pid:1901)
+            let below = NSRunningApplication(pid:1902)
+            workspace.otherApps = [other,below]
+            holdKey(10,start+3.40,0.08)
+            holdKey(6,start+3.54,0.08)
+            check(workspace.overviewRequests == initial+3 && sender.label.contains("选中窗口") &&
+                  RingWindow.moves.count == beforeDisconnect && QuickScreenshot.opened == shots+1,
+                  "immediate Home then Right selects a window without scrolling or capturing")
+            holdKey(11,start+3.68,0.10)
+            holdKey(10,start+4,0.15)
+            try await Task.sleep(nanoseconds:420_000_000)
+            workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,object:nil,
+                                              userInfo:[NSWorkspace.applicationUserInfoKey:app])
+            try await Task.sleep(nanoseconds:15_000_000)
+            holdKey(7,start+4.5,0.16)
+            check(NSRunningApplication.switches == switchesBeforeOverview && SimulatedChat.keys == keys,
+                  "white confirms nothing before a native thumbnail is selected")
+            holdKey(6,start+5,0.10)
+            holdKey(6,start+5.5,0.10)
+            holdKey(7,start+6,0.16)
+            check(NSRunningApplication.switches == switchesBeforeOverview+1 && NSRunningApplication.lastSwitch == other.processIdentifier &&
+                  SimulatedChat.keys == keys &&
+                  RingWindow.moves.count == beforeDisconnect && !bt.recording,
+                  "inside Mission Control Right selects and white activates a thumbnail without sending")
+            holdKey(10,start+6.35,0.15)
+            holdKey(11,start+6.65,0.12)
+            check(sender.label.contains("正在退出调度中心") && SimulatedChat.keys == keys,
+                  "short Back exits Mission Control without editing the original window")
+            holdKey(10,start+7.0,0.12)
+            holdKey(17,start+7.30,0.12)
+            check(sender.label.contains("正在退出调度中心") && !app.isHidden,
+                  "short Input leaves Mission Control without hiding or switching the underlying app")
+            RemoteAppOverview.feiguIsFrontmost = false
+            holdKey(14,start+7.65,0.12)
+            holdKey(14,start+8.30,0.12)
+            check(sender.label.contains("已收起飞咕窗口") && !RemoteAppOverview.feiguIsFrontmost,
+                  "a second YouTube tap minimizes Feigu without quitting")
+            hid.key(12,start+8.80);hid.key(12,start+8.86)
+            check(MacSoundKey.sent.isEmpty && RemoteZoomAction.actions.isEmpty,"holding the volume rocker starts neither action on key-down")
+            hid.key(0,start+8.92);hid.key(0,start+8.94)
+            holdKey(13,start+9.30,0.12)
+            holdKey(8,start+9.52,0.12)
+            check(MacSoundKey.sent == [.louder,.quieter,.mute] && RemoteZoomAction.actions.isEmpty &&
+                  QuickScreenshot.opened == shots+1 && !bt.recording,
+                  "short volume and mute taps control Mac audio once, without zoom, screenshot or recording")
+            holdKey(12,start+9.75,0.60)
+            holdKey(13,start+10.50,1.10)
+            check(RemoteZoomAction.actions == [.increase,.decrease] && MacSoundKey.sent == [.louder,.quieter,.mute],
+                  "long volume presses zoom in and out without changing playback volume")
+            hid.key(12,start+11.75)
+            workspace.frontmostApplication = other
+            hid.key(0,start+12.55)
+            check(RemoteZoomAction.actions == [.increase,.decrease] && MacSoundKey.sent == [.louder,.quieter,.mute],
+                  "a volume hold spanning a focus change cannot zoom the new app or adjust audio")
+            workspace.otherApps = [app]
+            workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,object:nil,
+                                              userInfo:[NSWorkspace.applicationUserInfoKey:other])
+            try await Task.sleep(nanoseconds:15_000_000)
+            holdKey(17,uptime(),0.16)
+            check(NSRunningApplication.lastSwitch == app.processIdentifier && other.quitRequests == 0,
+                  "a source tap returns from the selected app without quitting it")
+            workspace.frontmostApplication = app
+            workspace.otherApps = [other]
+            workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,object:nil,
+                                              userInfo:[NSWorkspace.applicationUserInfoKey:app])
+            try await Task.sleep(nanoseconds:15_000_000)
+            holdKey(17,uptime(),0.16)
+            check(NSRunningApplication.lastSwitch == other.processIdentifier && app.quitRequests == quits,
+                  "a second source tap switches back without another quit request")
+            workspace.frontmostApplication = app
+            workspace.otherApps = [other,below]
+            let beforeVertical = NSRunningApplication.switches
+            let verticalStart = start+12
+            holdKey(10,verticalStart,0.15)
+            holdKey(6,verticalStart+0.45,0.12)
+            holdKey(4,verticalStart+0.85,0.12)
+            holdKey(7,verticalStart+1.25,0.12)
+            check(NSRunningApplication.switches==beforeVertical+1 &&
+                  NSRunningApplication.lastSwitch==below.processIdentifier && RingWindow.moves.count==beforeDisconnect,
+                  "Down selects the thumbnail below without scrolling the underlying window")
+            holdKey(10,verticalStart+1.75,0.12)
+            holdKey(3,verticalStart+2.17,0.12)
+            holdKey(3,verticalStart+2.55,0.12)
+            holdKey(7,verticalStart+2.95,0.12)
+            check(NSRunningApplication.switches==beforeVertical+2 &&
+                  NSRunningApplication.lastSwitch==app.processIdentifier && SimulatedChat.keys==keys,
+                  "Up moves from the lower thumbnail to the upper one without sending text")
+            app.bundleIdentifier="com.apple.finder"
+            holdKey(10,start+16.3,1.3)
+            holdKey(3,start+18.1,0.1)
+            holdKey(6,start+18.5,0.1)
+            check(DesktopPointer.moves.suffix(2)==[.up,.right] &&
+                  RingWindow.moves.count==beforeDisconnect && SimulatedChat.keys==keys,
+                  "holding Home enables pointer movement in Finder without scrolling or typing")
+            let pointerClicks = DesktopPointer.clicks.count
+            holdKey(7,start+18.65,0.10)
+            check(DesktopPointer.clicks.count==pointerClicks+1 &&
+                  DesktopPointer.clicks.last==DesktopPointer.location && SimulatedChat.keys==keys && !bt.recording,
+                  "White in global pointer mode clicks once without typing or recording")
+            let beforeTap = DesktopPointer.moves.count
+            let tapDown = uptime()
+            holdKey(5,tapDown,0.044)
+            for offset in [0.24,1.05,1.142] { hid.key(0,tapDown+offset) }
+            try await Task.sleep(nanoseconds:180_000_000)
+            check(DesktopPointer.moves.count == beforeTap+1 && DesktopPointer.steps.last == RingDirection.pointerTapStep,
+                  "a 44 ms left press with extra all-up reports stays a single fine step without drift")
+            for direction in [RingDirection.left,.right] {
+                let first = DesktopPointer.moves.count
+                key(direction.rawValue)
+                try await Task.sleep(nanoseconds:125_000_000)
+                key(0)
+                check(DesktopPointer.moves.count >= first+2,
+                      "pointer \(direction.symbol) starts repeating before the old 140 ms delay")
+            }
+            for direction in RingDirection.allCases {
+                let first = DesktopPointer.moves.count
+                key(direction.rawValue)
+                try await Task.sleep(nanoseconds:360_000_000)
+                key(0)
+                let stopped = DesktopPointer.moves.count
+                let steps = Array(DesktopPointer.steps[first..<stopped])
+                try await Task.sleep(nanoseconds:70_000_000)
+                check(steps.count >= 3 && (steps.first ?? 0) == RingDirection.pointerTapStep &&
+                      (steps.last ?? 0) > RingDirection.pointerTapStep &&
+                      DesktopPointer.moves[first..<stopped].allSatisfy { $0 == direction } &&
+                      DesktopPointer.moves.count==stopped,
+                      "holding the pointer ring accelerates \(direction.symbol) and release stops it")
+            }
+            for direction in [RingDirection.left,.right] {
+                let first = DesktopPointer.moves.count
+                key(direction.rawValue)
+                try await Task.sleep(nanoseconds:20_000_000)
+                hid.report(2,[2,0,0,0],uptime())
+                try await Task.sleep(nanoseconds:200_000_000)
+                let mid = DesktopPointer.moves.count
+                hid.report(1,[1,0,direction.rawValue],uptime())
+                hid.report(2,[0,0],uptime())
+                try await Task.sleep(nanoseconds:180_000_000)
+                key(0)
+                let end = DesktopPointer.moves.count
+                try await Task.sleep(nanoseconds:70_000_000)
+                check(mid > first+1 && end > mid && DesktopPointer.moves.count == end &&
+                      DesktopPointer.steps[end-1] > DesktopPointer.steps[mid-1] &&
+                      DesktopPointer.moves[first..<end].allSatisfy { $0 == direction } &&
+                      DesktopPointer.clicks.count == pointerClicks+1 && SimulatedChat.keys == keys,
+                      "pointer \(direction.symbol) keeps accelerating through neutral consumer reports and stops on ring release")
+            }
+            let beforeActivate = DesktopPointer.moves.count
+            key(5)
+            workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,object:nil,
+                                              userInfo:[NSWorkspace.applicationUserInfoKey:app])
+            try await Task.sleep(nanoseconds:280_000_000)
+            check(DesktopPointer.moves.count >= beforeActivate+3,
+                  "a redundant activation of the same app does not stop a left pointer hold")
+            workspace.frontmostApplication = other
+            workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,object:nil,
+                                              userInfo:[NSWorkspace.applicationUserInfoKey:other])
+            try await Task.sleep(nanoseconds:50_000_000)
+            let afterSwitch = DesktopPointer.moves.count
+            try await Task.sleep(nanoseconds:90_000_000)
+            key(0)
+            check(DesktopPointer.moves.count == afterSwitch,"a real app change still stops a held pointer")
+            workspace.frontmostApplication = app
+            app.bundleIdentifier="com.microsoft.Powerpoint"
+            let pointerCount = DesktopPointer.moves.count
+            let slideCount = SlideShowWindow.sent.count
+            SlideShowWindow.active = true
+            holdKey(10,start+18.8,0.10)
+            hid.key(10,start+19.23);hid.key(10,start+19.26)
+            try await Task.sleep(nanoseconds:380_000_000)
+            check(QuickScreenshot.opened == shots+1 && sender.pointerMode,
+                  "a second Home down stops the single timer, repeat reports do not capture early")
+            hid.key(0,start+19.35);hid.key(0,start+19.36)
+            check(QuickScreenshot.opened == shots+2 &&
+                  DesktopPointer.moves.count == pointerCount && SlideShowWindow.sent.count == slideCount &&
+                  sender.label == "整屏已复制 · 按 ⌘V 粘贴","one screenshot on release without moving the pointer or changing slides")
+            for direction in [RingDirection.right,.left] {
+                let first = DesktopPointer.moves.count
+                key(direction.rawValue)
+                try await Task.sleep(nanoseconds:320_000_000)
+                key(0)
+                let end = DesktopPointer.moves.count
+                try await Task.sleep(nanoseconds:60_000_000)
+                check(SlideShowWindow.sent.count == slideCount && end >= first+3 &&
+                      DesktopPointer.moves.count == end &&
+                      DesktopPointer.moves[first..<end].allSatisfy { $0 == direction },
+                      "holding \(direction.symbol) accelerates the pointer over a slideshow without changing slides or coasting")
+            }
+            holdKey(10,start+19.75,1.3)
+            holdKey(6,start+21.1,0.12)
+            check(SlideShowWindow.sent.count==slideCount+1 && SlideShowWindow.sent.last == .next,
+                  "leaving pointer mode restores slideshow navigation")
+            SlideShowWindow.active = false
+            workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,object:nil,
+                                              userInfo:[NSWorkspace.applicationUserInfoKey:app])
+            try await Task.sleep(nanoseconds:170_000_000)
+            check(SlideShowWindow.playLocations.last==app.processIdentifier,
+                  "activating PowerPoint requests positioning on its slide-show control")
+            SlideShowWindow.playButton = AXUIElement("AXRadioButton")
+            holdKey(7,start+21.4,0.12)
+            SlideShowWindow.playButton = nil
+            check(DesktopPointer.clicks.count==pointerClicks+2 && SimulatedChat.keys==keys && !bt.recording,
+                  "With pointer mode off, White clicks the hovered PowerPoint Slide Show control")
+            let shows = RemoteAppOverview.opensFeigu
+            holdKey(14,start+21.7,1.3)
+            check(SlideShowWindow.restores==1 && RemoteAppOverview.opensFeigu==shows &&
+                  SimulatedChat.keys==keys,
+                  "holding YouTube returns to the remembered PPT without opening Feigu or typing")
+            holdKey(10,start+23.4,1.3)
+            app.bundleIdentifier=ChatTarget.codexBundle
+            SimulatedChat.codex()
+            SimulatedChat.typeDraft("鼠标模式下的测试草稿")
+            holdKey(8,start+24.8,1.1)
+            check(QuickScreenshot.opened == shots+2 && MacSoundKey.sent == [.louder,.quieter,.mute],
+                  "a long idle Mute press neither captures nor changes audio")
+            holdKey(10,start+26,0.1)
+            hid.key(10,start+26.2)
+            workspace.frontmostApplication=other
+            hid.key(0,start+26.3)
+            workspace.frontmostApplication=app
+            check(QuickScreenshot.opened == shots+2,"a changed foreground app cancels an armed screenshot")
+            holdKey(10,start+26.5,0.11)
+            holdKey(10,start+26.75,0.11)
+            check(QuickScreenshot.opened == shots+3 && SimulatedChat.text == "鼠标模式下的测试草稿" &&
+                  DesktopPointer.clicks.count==pointerClicks+2 && SimulatedChat.keys==keys && !bt.recording,
+                  "double Home captures without sending a focused draft, recording or clicking")
+            holdKey(7,uptime(),0.12)
+            for _ in 0..<90 where !SimulatedChat.text.isEmpty {
+                try await Task.sleep(nanoseconds:10_000_000)
+            }
+            try await Task.sleep(nanoseconds:500_000_000)
+            check(SimulatedChat.text.isEmpty && DesktopPointer.clicks.count==pointerClicks+2 &&
+                  SimulatedChat.keys==keys+[true,false],
+                  "White confirms a focused Codex draft even with pointer mode on")
+            holdKey(10,start+28,1.3)
+            app.bundleIdentifier=originalBundle
+            workspace.otherApps = []
+        }
         key(4)
         bt.disconnectFake()
         try await Task.sleep(nanoseconds:400_000_000)

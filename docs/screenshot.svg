@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 354 140" width="354" height="140">
+<g font-family="system-ui, sans-serif"><rect x="25" y="19" width="146" height="97" rx="9" fill="#faffff" stroke="#128f86" stroke-width="3"/>
+<circle cx="132" cy="52" r="15" fill="#ffb853"/><path d="M26 89l39-33 31 26 21-11 53 27v9q0 8-9 8H36q-10 0-10-10Z" fill="#56c8b7"/>
+<path d="M28 99l39-17 30 14 34-14 38 12v13q0 7-8 7H36q-8 0-8-8Z" fill="#097e81"/>
+<path d="M189 67h26m-10-10 10 10-10 10" stroke="#15877b" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="232" y="36" width="104" height="68" rx="13" fill="#aad7cc"/><rect x="232" y="30" width="104" height="68" rx="13" fill="white" stroke="#579f98" stroke-width="2.5"/>
+<text x="284" y="78" style="font-size:36px;font-weight:600;fill:#056661" text-anchor="middle">⌘V</text></g>
+</svg>
