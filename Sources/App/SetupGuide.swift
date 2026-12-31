@@ -67,6 +67,26 @@ struct ConnectionGuide:View {
             _ = NSWorkspace.shared.open(url)
         }
     }
+    private var pairingGuide:some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Label(fg("首次连接或换台 Mac"),systemImage:"arrow.left.arrow.right")
+                    .font(.headline).foregroundStyle(Color.accentColor)
+                Spacer(minLength:4)
+                Button(fg("打开蓝牙设置")) { NSWorkspace.shared.open(RemoteBluetoothPanel.settingsURL) }
+                    .buttonStyle(.borderedProminent)
+            }
+            Text(fg("旧 Mac 先点「换台 Mac」断开，保留配对。"))
+            Text(fg("新 Mac 搜不到遥控器？同时按住返回键和 Home 键约 3 秒，灯闪后松开，在蓝牙中连接 Chromecast Remote。"))
+            Divider()
+            Label(fg("清除旧配对（可选）"),systemImage:"power")
+                .fontWeight(.semibold).foregroundStyle(.orange)
+            Text(fg("在旧 Mac 仍连接且日常模式已开启时，长按遥控器左下角电源键 3 秒，松开后在旧 Mac 确认「忽略此设备」。"))
+        }
+        .font(.callout).fixedSize(horizontal:false,vertical:true)
+        .padding(12).background(Color.accentColor.opacity(0.07),in:RoundedRectangle(cornerRadius:10))
+        .padding(.bottom,8)
+    }
     private func step(_ number:Int,_ name:String,_ hint:String,_ ok:Bool,
                       _ action:String?,disabled:Bool = false,perform:@escaping () -> Void) -> some View {
         HStack(spacing:12) {
@@ -107,6 +127,10 @@ struct ConnectionGuide:View {
                 step(2,"蓝牙",bluetoothHint,state.ready,state.ready ? nil : denied ? "打开设置" : state.running ? "连接中…" : "允许并连接",disabled:state.running && !denied) {
                     if denied { settings("Privacy_Bluetooth") }
                     else if !state.running { model.connection() }
+                }
+                if state.showPairingGuide(bluetoothAllowed:permission == .allowedAlways,
+                                          hidDetected:versions?.isEmpty == false) {
+                    pairingGuide
                 }
                 Divider()
                 step(3,"辅助功能",sender.trusted ? "已授权 · 可控制窗口和聊天输入框" : "请在系统设置中只开启「飞咕」，然后回到这里",sender.trusted,sender.trusted ? nil : askedAX ? "打开设置" : "去授权") {
@@ -188,7 +212,7 @@ private extension GuideButton {
         case .mute: return "短按切换 Mac 静音。录音时长按 2 秒停止并保存，短按不影响录音和声音。"
         case .netflix: return "先显示 Skydive 浮窗，再轻按一次进入语音。长按黑键，等「正在听」再说。"
         case .youtube: return "短按显示或收起飞咕。长按约 1.2 秒返回已打开的 PPT。"
-        case .power: return "按满 3 秒松开，在 Mac 确认忽略此遥控器。下次使用需重新配对。"
+        case .power: return "日常模式下，长按 3 秒松开，在已连接的 Mac 确认忽略。换机可先点「换台 Mac」保留配对。"
         case .source: return "短按切回上一应用。按满 1 秒松手隐藏当前应用，再短按回到刚才的画面。"
         case .volume: return "轻按调节 Mac 音量。按住 0.6 秒再松手，放大或缩小画面，音量不变。"
         }

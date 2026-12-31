@@ -1,14 +1,20 @@
 # Feigu 飞咕 · Google Chromecast Voice Remote for macOS
 
-[中文](README.md) · [English website](https://tangyamao-zhiyi.github.io/Feigu/en/) · [Download 0.3.89 and checksums](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.89)
+[中文](README.md) · [English website](https://tangyamao-zhiyi.github.io/Feigu/en/) · [Download 0.3.90 and checksums](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.90)
 
 Dictate Chinese in WeChat, WeCom, ChatGPT, Codex and Doubao, save WAV clips, control slides or use push-to-talk in Skydive. Feigu runs on Apple silicon. Choose **English** or **中文** at the top of the app. The language selector changes Feigu’s interface. Speech recognition uses the on-device Chinese model.
 
-## New in 0.3.89
+## New in 0.3.90
+
+The installer and the [connection guide](docs/en/pairing.png) now explain how to pair on another Mac. The guide hides once Bluetooth connects.
+
+**If the remote is missing on the new Mac**, disconnect from the first Mac, open Bluetooth settings, then hold **Back and Home together for about 3 seconds**. When the light pulses, release and connect **Chromecast Remote**.
+
+**Optional unpairing**. While connected to the first Mac with Daily mode on, hold the **bottom-left Power button for 3 seconds**. Release and confirm Forget This Device on that Mac. This removes the old pairing without factory resetting the remote.
 
 ### WeChat and WeCom
 
-**WeChat** starts with a preview. To type at the cursor on release, turn on **Daily mode → WeChat → Insert on release**. To make a tap of White press Return once, also enable **White to send**. This second option stays off when upgrading from the previous version.
+**WeChat** starts with a preview. To type at the cursor on release, turn on **Daily mode → WeChat → Insert on release**. To make a tap of White press Return once, also enable **White to send**. Direct entry alone never enables sending.
 
 1. Open File Transfer in WeChat and click the empty message box. Hold Black to speak Chinese and release. Wait for the words to appear.
 2. Verify the recipient and the **entire draft**, including any text already there. Feigu may only see the window. Stay in the chat and tap White once within 60 seconds. Check the result in WeChat. If Return is set to add a line, White may do that too.
@@ -20,7 +26,7 @@ Dictate Chinese in WeChat, WeCom, ChatGPT, Codex and Doubao, save WAV clips, con
 
 ### Switch Mac
 
-Install Feigu on both Macs. Set permissions, a recording folder and WeChat options separately on each. Finish recording or dictating, click **Switch Mac → Disconnect Feigu and open Bluetooth** on the first Mac. This turns off auto-connect there. Disconnect the remote in Bluetooth if needed and keep the pairing. Connect it in Bluetooth on the second Mac, then click **Connect** in Feigu. If pairing is required, hold Back and Home until the light flashes. Only one Mac controls the remote at a time.
+Install Feigu on both Macs. Set permissions, a recording folder and WeChat options separately on each. Finish recording or dictating, click **Switch Mac → Disconnect Feigu and open Bluetooth** on the first Mac. This turns off auto-connect there. Disconnect the remote in Bluetooth if needed and keep the pairing. Connect it in Bluetooth on the second Mac, then click **Connect** in Feigu. If needed, [hold Back and Home for about 3 seconds](https://support.google.com/chromecast/answer/10089168?hl=en) until the light flashes. Only one Mac controls the remote at a time.
 
 ## Choose a remote
 
@@ -31,7 +37,7 @@ Look for **Google Chromecast Voice Remote G9N9N**. Ask the seller for a photo of
 Recording requires macOS 13 or later. Daily mode and dictation require macOS 26 or later. Install a local Chinese speech model before dictating.
 
 > [!IMPORTANT]
-> The [Apple silicon installer](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.89/Feigu-0.3.89-macOS-arm64.pkg) is a development build with **no Developer ID installer signature or Apple notarization**. It installs both the app and the system-wide FeiguMic audio plug-in with administrator approval. End calls, stop recordings, save work and quit older copies first. Compare the SHA-256 checksum against the release. If macOS blocks installation, keep security protections enabled. You can also build the app alone.
+> The [Apple silicon installer](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.90/Feigu-0.3.90-macOS-arm64.pkg) is a development build with **no Developer ID installer signature or Apple notarization**. It installs both the app and the system-wide FeiguMic audio plug-in with administrator approval. End calls, stop recordings, save work and quit older copies first. Compare the SHA-256 checksum against the release. If macOS blocks installation, keep security protections enabled. You can also build the app alone.
 
 1. Pair your remote in System Settings → Bluetooth. Launch Feigu (飞咕) from Applications. Choose the language at the top.
 2. Allow Bluetooth and verify the device. For Daily mode, grant Accessibility to the current app in Privacy & Security. Return to Feigu and click Recheck. Choose a writable recording folder and click **Confirm & Enable**. If you cancel, choose **Choose folder & enable…** later. If an earlier folder is unavailable, reconnect the volume or select a new folder.
@@ -44,7 +50,7 @@ ChatGPT web and Codex desktop support drafting while a response is in progress w
 
 [Interactive remote](https://tangyamao-zhiyi.github.io/Feigu/en/#keys) · [Save the PNG](docs/en/feigu-guide.png) · [Editable SVG](docs/en/feigu-guide.svg) · [App preview](docs/en/window.png) · [Pointer mode preview](docs/en/window-wide.png)
 
-![Feigu 0.3.89 controls, WeChat dictation and switching Macs](docs/en/feigu-guide.png)
+![Feigu 0.3.90 controls, WeChat dictation and switching Macs](docs/en/feigu-guide.png)
 
 | Button | Tap | Hold |
 | --- | --- | --- |
@@ -82,7 +88,7 @@ Chinese dictation runs locally. Accessibility is used to check the active app, f
 
 ## Build
 
-On Apple silicon with Swift, Clang, Python 3 and an SDK supporting macOS 26 Speech APIs, run `bash build.sh`. The app is built at `Build/0.3.89/飞咕.app`. Run `bash test.sh` for offline tests and `bash package.sh` to build the full installer. Packaging does not install or notarize it.
+On Apple silicon with Swift, Clang, Python 3 and an SDK supporting macOS 26 Speech APIs, run `bash build.sh`. The app is built at `Build/0.3.90/飞咕.app`. Run `bash test.sh` for offline tests and `bash package.sh` to build the full installer. Packaging does not install or notarize it.
 
 **智医AI · 唐亚貌 (Tang Yamao)** · [tangyamao@gmail.com](mailto:tangyamao@gmail.com) · [Issues](https://github.com/tangyamao-zhiyi/Feigu/issues)
 

@@ -5,6 +5,9 @@ let english = CommandLine.arguments.last == "en"
 let pairs = [
     ("飞咕 · 0.3.58", "Feigu · 0.3.58"),
     ("连接与授权", "Connection & permissions"),
+    ("首次连接或换台 Mac", "First connection or switching Macs"),
+    ("清除旧配对（可选）", "Remove the old pairing (optional)"),
+    ("打开蓝牙设置", "Open Bluetooth Settings"),
     ("设备和权限已就绪", "Device & permissions ready"),
     ("A0 · 固件 26.2 · HID 0x0110 · 已匹配", "A0 · Firmware 26.2 · HID 0x0110 · Matched"),
     ("长按黑键", "Hold Black"),

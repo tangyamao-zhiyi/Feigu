@@ -521,7 +521,11 @@ struct CaptureView:View {
         VStack(alignment:.leading,spacing:12) {
             Text(fg("一只遥控器，轮流用两台 Mac")).font(.headline)
             Text(fg("当前 Mac 先断开飞咕并关闭自动连接。若系统蓝牙仍显示已连接，只断开 Chromecast 遥控器，保留配对。"))
-            Text(fg("另一台 Mac 在蓝牙中连接遥控器，再点飞咕的「连接遥控器」。如需配对，同时按住返回和 Home，直到指示灯闪烁。"))
+            Text(fg("在另一台 Mac 的蓝牙设置中连接遥控器，再点飞咕的「连接遥控器」。"))
+            Text(fg("新 Mac 搜不到遥控器？同时按住返回键和 Home 键约 3 秒，灯闪后松开，在蓝牙中连接 Chromecast Remote。"))
+            Divider()
+            Label(fg("清除旧配对（可选）"),systemImage:"power").fontWeight(.semibold).foregroundStyle(.orange)
+            Text(fg("在旧 Mac 仍连接且日常模式已开启时，长按遥控器左下角电源键 3 秒，松开后在旧 Mac 确认「忽略此设备」。")).font(.callout)
             if let id = releaseTarget {
                 if !model.canReleaseRemote || state.readyRemote != id {
                     Text(fg("请先结束录音、语音或测试，处理未写入的听写，再切换。")).foregroundStyle(.orange)

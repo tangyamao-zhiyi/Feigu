@@ -27,6 +27,10 @@ struct CaptureStatus {
     var preview: AudioBufferManager.PreviewState = .off
     var previewDuration = 0.0
     var previewFull = false
+
+    func showPairingGuide(bluetoothAllowed:Bool,hidDetected:Bool) -> Bool {
+        bluetoothAllowed && !hidDetected && !linked && !ready
+    }
 }
 
 // One serial queue owns the peripheral, its protocol state, and the watchdog.

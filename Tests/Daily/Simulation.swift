@@ -301,6 +301,19 @@ func check(_ success:Bool,_ label:String) {
         bt.connectFake(id); await drain()
         if CommandLine.arguments.contains("--switch-mac") {
             await drain()
+            var firstUse = CaptureStatus()
+            firstUse.running = true
+            check(firstUse.showPairingGuide(bluetoothAllowed:true,hidDetected:false),
+                  "new Mac scanning without a remote shows pairing help")
+            check(!firstUse.showPairingGuide(bluetoothAllowed:false,hidDetected:false),
+                  "Bluetooth permission takes priority over pairing help")
+            check(!firstUse.showPairingGuide(bluetoothAllowed:true,hidDetected:true),
+                  "a detected remote is not asked to pair again")
+            firstUse.linked = true
+            check(!firstUse.showPairingGuide(bluetoothAllowed:true,hidDetected:false),
+                  "pairing help hides as soon as Bluetooth connects, even before voice is ready")
+            check(!model.state.showPairingGuide(bluetoothAllowed:true,hidDetected:false),
+                  "a ready remote does not show the pairing guide")
             check(model.canReleaseRemote && sender.dailyActive && bt.armed,"a paired idle Mac can release the remote")
             check(!model.releaseRemote(UUID()) && launch.enabled && bt.armed,"a stale device cannot release this connection")
             bt.skyStart(1)
