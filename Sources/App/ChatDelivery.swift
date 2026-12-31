@@ -402,7 +402,104 @@ enum AXRead {
               same(hit,field) else { return nil }
         return point
     }
+    // A native window may reuse its editor for different recipients. Keep
+    // the selected row, not the contact's name or message history.
+    struct Conversation {
+        let list:AXUIElement
+        let item:AXUIElement
+        let attribute:String
+        func current(in window:AXUIElement) -> Bool {
+            guard AXRead.inside(list,window),
+                  let selected=AXRead.value(list,attribute) as? [AXUIElement],
+                  selected.count==1 else { return false }
+            return AXRead.same(selected[0],item)
+        }
+        func matches(_ other:Conversation?) -> Bool {
+            guard let other else { return false }
+            return AXRead.same(list,other.list) && AXRead.same(item,other.item)
+        }
+    }
+    static func conversation(in window:AXUIElement,beside editor:AXUIElement) -> Conversation? {
+        guard let box=frame(editor),let bounds=frame(window) else {return nil}
+        var stack=[window], examined=0
+        let until=uptime()+0.38
+        var match:Conversation?
+        while let node=stack.popLast() {
+            examined+=1
+            guard examined<=128,uptime()<until else { return nil }
+            let role=str(node,kAXRoleAttribute)
+            if ["AXWindow","AXGroup","AXSplitGroup","AXScrollArea","AXTabGroup","AXUnknown"].contains(role) {
+                let items=children(node)
+                guard items.count<=96 else { continue }
+                for item in items where !same(item,editor) {
+                    if let rect=frame(item),rect.minX>=box.minX+8 { continue }
+                    stack.append(item)
+                }
+            } else if ["AXTable","AXOutline","AXList"].contains(role),
+                      let area=frame(node),area.width>=90,area.height>bounds.height*0.3,
+                      area.maxX<=box.minX+22,area.intersects(bounds) {
+                for key in [kAXSelectedRowsAttribute,kAXSelectedChildrenAttribute] {
+                    guard let chosen=value(node,key) as? [AXUIElement],!chosen.isEmpty else { continue }
+                    guard chosen.count==1,match==nil else { return nil }
+                    match=Conversation(list:node,item:chosen[0],attribute:key)
+                    break
+                }
+            }
+        }
+        return match
+    }
+    static func messageBoxLayout(_ field:AXUIElement, window:AXUIElement) -> Bool {
+        guard inside(field,window),str(window,kAXRoleAttribute)==kAXWindowRole,
+              !["AXDialog","AXSystemDialog","AXSheet"].contains(str(window,kAXSubroleAttribute)),
+              value(window,kAXModalAttribute) as? Bool != true, value(window,kAXMinimizedAttribute) as? Bool != true,
+              !children(window).contains(where:{str($0,kAXRoleAttribute)==kAXSheetRole}),
+              ["AXTextArea","AXTextField"].contains(str(field,kAXRoleAttribute)),
+              !["AXSearchField","AXSecureTextField"].contains(str(field,kAXSubroleAttribute)),
+              value(field,kAXEnabledAttribute) as? Bool != false, value(field,"AXEditable") as? Bool != false,
+              value(field,kAXFocusedAttribute) as? Bool != false, document(of:field)==nil,
+              let bounds=frame(window), let box=frame(field), bounds.contains(CGPoint(x:box.midX,y:box.midY)),
+              box.width>=max(150,bounds.width*0.25),box.height>=16,box.midY>bounds.midY,
+              box.maxY>=bounds.maxY-max(112,bounds.height*0.17),
+              box.minX>=bounds.minX+90,box.midX>bounds.midX else { return false }
+        return true
+    }
+    enum MessageBoxCheck:String {
+        case available = "输入框和会话核对通过 · 未读取正文，未发送"
+        case noFocus = "未检测到输入框 · 点聊天底部再试，仍无效可在飞咕复制听写"
+        case notInComposer = "请点聊天底部的消息框，再短按白键核对"
+        case noConversation = "未确认会话 · 请在主窗口选中聊天，再点消息框"
+        case noCaret = "无法核对光标 · 听写后可在飞咕复制文字"
+    }
+    // The White-key diagnostic works on an empty chat. Inspect capability
+    // names only. Do not create a delivery, arm a send, or fetch any text.
+    static func checkMessageBox(in app:AXUIElement) -> MessageBoxCheck {
+        guard let window=node(app,kAXFocusedWindowAttribute),
+              let field=node(app,kAXFocusedUIElementAttribute) else { return .noFocus }
+        guard messageBoxLayout(field,window:window),str(field,kAXRoleAttribute)=="AXTextArea"
+        else { return .notInComposer }
+        var attributes:CFArray?
+        guard AXUIElementCopyAttributeNames(field,&attributes) == .success,
+              let names=attributes as? [String],names.contains(kAXValueAttribute),
+              names.contains(kAXSelectedTextRangeAttribute) else { return .noCaret }
+        guard let chat=conversation(in:window,beside:field),chat.current(in:window) else { return .noConversation }
+        guard same(node(app,kAXFocusedWindowAttribute),window),same(node(app,kAXFocusedUIElementAttribute),field)
+        else { return .noFocus }
+        return .available
+    }
+    static func messagingField(_ field:AXUIElement, window:AXUIElement) -> Bool {
+        guard messageBoxLayout(field,window:window) else {return false}
+        let hints=[kAXSubroleAttribute,kAXIdentifierAttribute,kAXPlaceholderValueAttribute,kAXDescriptionAttribute]
+            .map{ str(field,$0).lowercased() }.joined(separator:" ")
+        guard !["search","secure","password","filter","remark","rename","login","find","搜索","查找","备注","密码","验证","重命名","筛选","签名"].contains(where:hints.contains) else {return false}
+        return str(field,kAXRoleAttribute)=="AXTextArea" ||
+            ["输入消息","发送消息","发消息","message input","type a message","chatinput","chat_input"].contains(where:hints.contains)
+    }
     static func resolveEditor(_ window:AXUIElement, app:AXUIElement, bundle:String, focusedOnly:Bool = false, textCaret:Bool = false) throws -> AXUIElement {
+        if ChatTarget.messenger(bundle) != nil {
+            guard let field=node(app,kAXFocusedUIElementAttribute),messagingField(field,window:window)
+            else { throw DictationError.noEditor }
+            return field
+        }
         let browser = ChatTarget.browsers.contains(bundle)
         var foundPage = !browser
         var seenWebArea = false
@@ -486,6 +583,7 @@ enum AXRead {
 
 @MainActor
 final class ChatDelivery {
+    private let conversation:AXRead.Conversation?
     private let pid:pid_t
     private let app:AXUIElement
     private let window:AXUIElement
@@ -797,7 +895,10 @@ final class ChatDelivery {
         } else {
             guard let current = NSWorkspace.shared.frontmostApplication,
                   current.processIdentifier == expected,let id = current.bundleIdentifier,
-                  ChatTarget.clients.contains(id) || ChatTarget.browsers.contains(id) else { throw DictationError.unsupportedApp }
+                  ChatTarget.clients.contains(id) || ChatTarget.browsers.contains(id) ||
+                  id == ChatTarget.weComBundle else { throw DictationError.unsupportedApp }
+            // WeChat has no automatic editor or Return path, even if a future
+            // client happens to expose the same controls as WeCom.
             bundle = id
         }
         pid = expected
@@ -818,6 +919,10 @@ final class ChatDelivery {
         }
         window = win
         editor = field
+        if ChatTarget.messenger(bundle) != nil {
+            guard let active=AXRead.conversation(in:win,beside:field) else { throw DictationError.chatIdentity }
+            conversation=active
+        } else { conversation=nil }
         let doc = AXRead.document(of:field)
         document = doc
         let url = doc.flatMap { AXRead.pageURL($0,window:win) }
@@ -829,8 +934,8 @@ final class ChatDelivery {
         if allowDraft { originalText = try contents() }
         try verify(expectedText:originalText,focused:false)
         initialHint = confirmedPlaceholder(originalText)
-        followsCaret = atCaret
-        if atCaret && editorFocused(allowWebParagraph:true) { capturedCaret = selection() }
+        followsCaret = atCaret || target.isMessenger
+        if followsCaret && editorFocused(allowWebParagraph:true) { capturedCaret = selection() }
     }
     func stillFront() -> Bool {
         if target == .skydive {
@@ -840,6 +945,11 @@ final class ChatDelivery {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               AXRead.same(AXRead.node(app,kAXFocusedWindowAttribute),window),
               AXRead.str(window,kAXTitleAttribute) == title else { return false }
+        if target.isMessenger {
+            return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID &&
+                AXRead.same(AXRead.node(app,kAXFocusedUIElementAttribute),editor) &&
+                AXRead.messagingField(editor,window:window) && conversation?.current(in:window) == true
+        }
         if let doc = document {
             guard AXRead.pageURL(doc,window:window) == page, AXRead.same(AXRead.document(of:editor),doc) else { return false }
         }
@@ -1045,6 +1155,10 @@ final class ChatDelivery {
         try Task.checkCancellation()
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               editorFocused(allowWebParagraph:followsCaret) else { throw DictationError.focusChanged }
+        // Both messengers can reuse the focused control across conversations.
+        if target.isMessenger && conversation?.current(in:window) != true {
+            throw DictationError.focusChanged
+        }
         let units = Array(String(character).utf16)
         guard units.count <= 20,
               let down = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true),
@@ -1130,6 +1244,7 @@ final class ChatDelivery {
     }
     fileprivate func sameEditor(as other:ChatDelivery) -> Bool {
         pid == other.pid && target == other.target && page == other.page && title == other.title
+            && (!target.isMessenger || conversation?.matches(other.conversation) == true)
             && AXRead.same(window,other.window) && AXRead.same(editor,other.editor)
     }
     fileprivate func remainsActive(afterActivationOf active:pid_t) -> Bool {
@@ -1490,7 +1605,7 @@ final class ChatDelivery {
         let stop = offset + addition.utf16.count
         guard Self.boundary(offset,in:combined) != nil, Self.boundary(stop,in:combined) != nil else { throw DictationError.caret }
         try Task.checkCancellation()
-        if isBrowser || target == .codex {
+        if isBrowser || target == .codex || target.isMessenger {
             try await typeText(addition,after:left,before:right,finalWebRead:webUndo)
         } else {
             try verify(expectedText:previous,focused:true)
@@ -1523,12 +1638,21 @@ final class ChatDelivery {
             }
         }
         guard draftIssue(previous,forUndo:followsCaret) == nil else { throw DictationError.draft }
-        let addition = (previous.last?.isWhitespace == true ? "" : " ") + (try ChatTarget.message(text))
+        let segment = try ChatTarget.message(text)
+        let addition = target.isMessenger ? ChatTarget.suffix(segment,after:previous) :
+            (previous.last?.isWhitespace == true ? "" : " ") + segment
         try await writeDraft(addition,after:previous,draftOnly:true)
         return previous + addition
     }
     private func writeDraft(_ text:String,after previous:String = "",dictation:Bool = false,codexTrial:Bool = false,draftOnly:Bool = false) async throws {
         guard stillFront(),AXRead.inside(editor,window) else { throw DictationError.unsafeTarget }
+        if target.isMessenger {
+            // Never reacquire focus, replace selected text, or move the user's
+            // insertion point to the end in a direct message.
+            let expected = dictation ? capturedCaret?.location : previous.utf16.count
+            guard editorFocused(), editorAcceptsKey, let expected,
+                  capturedCaret?.length == 0, matchesCaret(expected,in:previous) else { throw DictationError.caret }
+        }
         func reconcile(_ old:String) throws -> String {
             let current = try contents()
             if current == old { return old }
@@ -1552,6 +1676,7 @@ final class ChatDelivery {
         }
         try verify(expectedText:previous,focused:false)
         if !editorFocused(allowWebParagraph:followsCaret) {
+            guard !target.isMessenger else { throw DictationError.focusChanged }
             _ = AXUIElementSetAttributeValue(editor,kAXFocusedAttribute as CFString,kCFBooleanTrue)
             try await Task.sleep(nanoseconds:80_000_000)
             previous = try reconcile(previous)
@@ -1582,7 +1707,7 @@ final class ChatDelivery {
         let finalWebRead = draftOnly && webUndo
         if codexStart {
             combined = try await startCodexDraft(text,previous:previous,atEnd:atEnd,trial:codexTrial,draftOnly:draftOnly)
-        } else if isBrowser || bundleID == ChatTarget.codexBundle {
+        } else if isBrowser || bundleID == ChatTarget.codexBundle || target.isMessenger {
             try await typeText(text,after:previous,finalWebRead:finalWebRead)
         } else {
             let status = AXUIElementSetAttributeValue(editor,kAXSelectedTextAttribute as CFString,text as CFString)
@@ -1615,8 +1740,9 @@ final class ChatDelivery {
     func deliver(_ transcript:String, sendToCodex:Bool = false, sendToSky:Bool = false, codexTrial:Bool = false, draftOnly:Bool = false) async throws -> Outcome {
         guard !codexTrial || (target == .codex && bundleID == ChatTarget.codexBundle) else { throw DictationError.unsafeTarget }
         let text = try ChatTarget.message(transcript)
-        try await writeDraft(text,after:originalText,dictation:true,codexTrial:codexTrial,draftOnly:draftOnly)
-        if codexTrial || draftOnly || hasDraft || requireDraft || recoveredWebBlank { return .draft }
+        let onlyDraft = draftOnly || target.isMessenger
+        try await writeDraft(text,after:originalText,dictation:true,codexTrial:codexTrial,draftOnly:onlyDraft)
+        if codexTrial || onlyDraft || hasDraft || requireDraft || recoveredWebBlank { return .draft }
         if bundleID == ChatTarget.codexBundle && (target != .codex || !sendToCodex) { return .draft }
         if (target == .codex && !sendToCodex) || (target == .skydive && !sendToSky) { return .draft }
         // Preserve the legacy Codex opt-in's explicit disabled-button error.
@@ -1651,7 +1777,7 @@ final class ChatDelivery {
         } else if let issue = draftIssue(text,allowingInteriorCaret:true) {
             throw issue == .caret ? TapIssue.manualSelection : issue
         }
-        if nearbyButton(.blockedSubmit) != nil { throw DictationError.noManualSendButton }
+        if !target.isMessenger && nearbyButton(.blockedSubmit) != nil { throw DictationError.noManualSendButton }
         return text
     }
     fileprivate func signature(_ text:String) -> Int {
@@ -1704,6 +1830,17 @@ final class ChatDelivery {
     }
 
     fileprivate func prepareSubmission(_ text:String, tapDeadline:Double? = nil, manualWhite:Bool = false) throws -> Submission {
+        if target.isMessenger {
+            // Messaging clients use their configured Return behavior. One
+            // explicit White press only, no generic button scan and no retry.
+            guard let deadline = tapDeadline, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
+                  editorAcceptsKey, AXRead.str(editor,kAXSelectedTextAttribute).isEmpty else { throw TapIssue.focus }
+            let action = try returnKey()
+            try Task.checkCancellation()
+            if let issue = draftIssue(text,allowingInteriorCaret:manualWhite) { throw issue }
+            guard stillFront(), editorFocused(), uptime() <= deadline else { throw TapIssue.focus }
+            return action
+        }
         // Only an explicit remote tap can select this path. A missing AX
         // button is normal for an icon-only web composer. Never do both.
         if let deadline = tapDeadline, usesManualReturn {
@@ -1742,6 +1879,7 @@ final class ChatDelivery {
     fileprivate func confirmSubmission() async throws -> Outcome {
         // Only one submission attempt. A cleared field is not a server receipt.
         try await Task.sleep(nanoseconds:450_000_000)
+        if target.isMessenger && !stillFront() { throw DictationError.unconfirmed }
         guard (target == .skydive || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid),
               (try? contents()) == "" else { throw DictationError.unconfirmed }
         return .submitted
@@ -1764,6 +1902,7 @@ enum UndoIssue:String, Error {
 
 // Only fixed diagnostic labels leave the queue, never the user's draft.
 enum TapIssue:String, Error {
+    case whiteOnly = "请先核对微信对话和正文，再短按白键"
     case missing = "请从空框重新听写"
     case generating = "对话正忙，等回复结束后再短按白键"
     case blank = "请先在聊天框输入正文"
@@ -1937,6 +2076,10 @@ final class DictationQueue {
         tapIssue = nil
         guard !undoing, jobs.isEmpty else { tapIssue = .busy; return false }
         guard let draft else { tapIssue = missingReason; return false }
+        guard !draft.editor.target.isMessenger || key == .white else {
+            tapIssue = .whiteOnly
+            return false
+        }
         guard draft.voiceOnly else { tapIssue = .mixed; return false }
         guard draft.trial == (key == .rehearsal) else { tapIssue = .cancelled; return false }
         guard down >= draft.created else { tapIssue = .busy; return false }
@@ -2137,7 +2280,7 @@ final class DictationQueue {
                 onResult?(.success((editor,outcome)))
             } catch {
                 guard !Task.isCancelled else { return }
-                if editor.target == .codex, let recognized,
+                if editor.target == .codex || editor.target.isMessenger, let recognized,
                    let problem = error as? DictationError,
                    [.caret,.partialInput,.noInput,.failedWrite,.codexFirstMismatch,.codexTailMismatch].contains(problem) {
                     lastCaretIssue = editor.caretIssue

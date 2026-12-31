@@ -20,10 +20,19 @@ enum SkyCommand:UInt64 { case open=1, ping, close, audio, flush }
 final class SkyAudioDevice {
     static let uid="local.aivoiceremote.FeiguMic.input.v1"
     enum Failure:String, Error {
-        case unavailable="请先安装飞咕麦克风插件 · 若已安装，请重启 Mac"
+        case unavailable="未找到飞咕麦克风插件 · 请在这台 Mac 安装飞咕完整安装包"
         case busy="麦克风正在使用 · 请先结束录音或通话"
         case activation="飞咕麦克风未就绪 · 请检查音频插件"
         case selection="未能切到飞咕麦克风 · 未传声"
+
+        // A first install can precede Core Audio loading the driver. Its
+        // presence on disk is a recovery hint, never permission to route audio.
+        var message:String {
+            guard self == .unavailable else { return rawValue }
+            let executable = "/Library/Audio/Plug-Ins/HAL/FeiguMic.driver/Contents/MacOS/FeiguMic"
+            guard FileManager.default.isExecutableFile(atPath:executable) else { return rawValue }
+            return "飞咕麦克风插件已安装但未就绪 · 请保存工作并重启这台 Mac"
+        }
     }
     private let hal:SkyHAL
     private var original:String?

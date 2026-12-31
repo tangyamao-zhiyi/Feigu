@@ -170,8 +170,8 @@ private extension GuideButton {
         }
         if checkOnly {
             switch self {
-            case .white: return "短按只核对，所有聊天均不发送。点「结束核对」后，再短按可发送。"
-            case .black: return "按住说话，松开填入草稿。短按只核对，不发送。"
+            case .white: return "短按只核对，不发送。结束核对后，普通微信仍需手动发送。"
+            case .black: return "按住说话，松开填草稿。普通微信需点浮窗填入。"
             case .netflix: return "核对期间仅聚焦 Skydive 浮窗，不打开麦克风。"
             case .back: return "核对期间短按不撤销。按住 1 秒后松开，最小化窗口。"
             case .mute: return "核对期间不改变音量。录音时长按 2 秒停止并保存。"
@@ -180,8 +180,8 @@ private extension GuideButton {
             }
         }
         switch self {
-        case .black: return "点好光标，按住说话，松开插入。短按确认未改的纯听写。"
-        case .white: return "焦点在聊天输入框时，短按确认发送。鼠标模式下，其他位置短按点击指针。指针停在 PowerPoint 放映键上时短按开始放映。普通模式按住 2 秒录音。"
+        case .black: return "按住说话。普通微信松开后点「填入微信」，再手动发送。企业微信松开填草稿，核对后短按白键发送。"
+        case .white: return "短按确认发送，普通微信请手动发送。鼠标模式下可点击指针位置。停在 PPT 放映键上时短按放映。普通模式按住 2 秒录音。"
         case .ring: return "PowerPoint 或 Codex 全屏放映时左右翻页。聊天时左右移光标，上下滚动。"
         case .home: return "短按打开调度中心，圆环选窗、白键打开。双击复制整屏，按 ⌘V 粘贴。长按 1.2 秒切换鼠标模式。"
         case .back: return "短按退出 PPT 放映。聊天时短按撤听写或删一字，长按 1 秒最小化。"
@@ -203,6 +203,17 @@ struct RemoteGuide:View {
     private let buttons = GuideButton.allCases
     private var checking:Bool { sender.checkTapsOnly && !sender.ringOnly && !sender.skySilenceTest }
     private func detail(_ button:GuideButton) -> String {
+        if sender.weChatWhite && !sender.skyVoice && !sender.pointerMode {
+            if button == .white {
+                return checking ? "先直接听写一段，再短按白键核对。测试期间不按回车。" :
+                    "普通微信听写后，请核对聊天和全部文字。60 秒内短按一次相当于回车，改动后请手动发送。"
+            }
+            if button == .black && !checking { return "先点底部消息框，按住说话，松开填草稿。核对收件人和文字，再短按白键发送。" }
+        }
+        if button == .black && sender.weChatDirect && !sender.skyVoice {
+            return checking ? "普通微信松开直接填草稿。短按只核对，不发送。" :
+                "普通微信先点消息框，按住说话，松开填入，手动发送。企业微信核对草稿后短按白键发送。"
+        }
         if button == .ring && sender.pointerMode && sender.homeAvailable {
             return "轻按微调指针，按住加速，松手即停。长按主页键 1.2 秒退出鼠标模式。"
         }

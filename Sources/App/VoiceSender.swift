@@ -109,6 +109,7 @@ final class VoiceSender: ObservableObject {
     @Published private(set) var checkTapsOnly = CommandLine.arguments.contains("--check-taps") ||
         CommandLine.arguments.contains("--sky-silence") || CommandLine.arguments.contains("--ring-only")
     @Published private(set) var skyVoice = false
+    @Published private(set) var skyPluginIssue:String?
     private var skyStream:SkyStream?
     private var skyOutput:SkyOutput?
     private var skyPanel:ChatDelivery.SkyPanel?
@@ -153,11 +154,17 @@ final class VoiceSender: ObservableObject {
         soundPress = nil
         releases.cancel()
         firstTapBlock = nil
+        messageBoxTap = nil
         bottomPress=nil
+        hideWeChatPreview()
+        weChatDraft=nil
         checkTapsOnly = value
         if !value { skySilenceTest = false; ringOnly = false }
         if value { status("短按只核对，不发送") }
-        else if dailyActive { status("已结束核对 · 短按白键可发送当前正文") }
+        else if dailyActive {
+            status(weChatWhite ? "已结束核对 · 普通微信请清除测试草稿后重新听写" :
+                "已结束核对 · 短按白键可发送当前正文，普通微信除外")
+        }
         else { status("已结束核对 · 从空框重新听写后可短按发送") }
     }
     @Published private(set) var enabled = false
@@ -240,7 +247,29 @@ final class VoiceSender: ObservableObject {
     private var focusOnly = false
     private var gestureRoute:BlackKeyGesture.Route?
     private var blackDown:Double?
+    private var messageBoxTap:(down:Double,pid:pid_t,bundle:String)?
     private var preflightError:Error?
+    // Direct entry and physical White confirmation are separate choices.
+    private var weChatDraft:WeChatWindow.WhiteConfirmation?
+    @Published private(set) var weChatWhite=false
+    func setWeChatWhite(_ value:Bool) {
+        guard let remote=dailyRemote,weChatDirect,enabled,idleForDaily,!skyVoice,!ringOnly,!skySilenceTest else { return }
+        weChatDraft=nil
+        bluetooth.launch.rememberWeChatWhite(value ? remote : nil)
+        weChatWhite=bluetooth.launch.weChatWhiteRemote==remote
+    }
+    @Published private(set) var weChatDirect=false
+    func setWeChatDirect(_ value:Bool) {
+        guard let remote=dailyRemote,enabled,idleForDaily,!skyVoice,!ringOnly,!skySilenceTest else { return }
+        hideWeChatPreview()
+        weChatDraft=nil
+        if !value { weChatWhite=false }
+        bluetooth.launch.rememberWeChatDirect(value ? remote : nil)
+        weChatDirect=bluetooth.launch.weChatDirectRemote==remote
+    }
+    private var localChatOnly = false
+    private var weChatOrigin:WeChatWindow?
+    private var weChatPreview:WeChatPreviewPanel?
     private var codexLookup:ChatDelivery.CodexLookup?
     private var focusingFromHelper = false
     @Published private(set) var label = "已关闭 · 目前只收音，松开不会发送。"
@@ -252,20 +281,87 @@ final class VoiceSender: ObservableObject {
     @Published private(set) var unsavedTranscript:String?
     @Published private(set) var writeIssue:String?
     private var clearTranscript:Task<Void,Never>?
+    private var previewWatch:Task<Void,Never>?
+    private func hideWeChatPreview() {
+        guard let panel=weChatPreview else { return }
+        previewWatch?.cancel()
+        previewWatch=nil
+        weChatPreview=nil
+        panel.hide()
+    }
     func discardTranscript() {
+        hideWeChatPreview()
         clearTranscript?.cancel()
         clearTranscript = nil
         unsavedTranscript = nil
         writeIssue = nil
     }
-    private func keepTranscript(_ text:String) {
+    private func keepTranscript(_ text:String, reason:String? = nil) {
         discardTranscript()
-        writeIssue = releases.lastCaretIssue
+        writeIssue = reason ?? releases.lastCaretIssue
         unsavedTranscript = text
         clearTranscript = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds:60_000_000_000) } catch { return }
-            self?.discardTranscript()
+            do { try await Task.sleep(for:.seconds(60),clock:.continuous) } catch { return }
+            guard let self,!Task.isCancelled else {return}
+            if self.weChatPreview != nil { self.label="预览已过期，未填入微信" }
+            self.discardTranscript()
         }
+    }
+    private func typeWeChatDraft(_ draft:String,in origin:WeChatWindow,direct:Bool) async {
+        let current=generation
+        let posted=await origin.typeDraft(draft,direct:direct)
+        guard generation==current,!Task.isCancelled else { return }
+        guard posted else {
+            cancel("填入已停止 · 请检查微信草稿，不会自动重试")
+            return
+        }
+        discardTranscript()
+        reset()
+        if direct,weChatWhite,dailyActive,!pointerMode,let draft=origin.whiteConfirmation() {
+            weChatDraft=draft
+            status(checkTapsOnly ? "微信草稿 · 短按白键只核对，不发送" : "请核对聊天和全部文字 · 60 秒内短按白键发送")
+        } else { status("请检查微信草稿并手动发送") }
+    }
+    private func presentWeChat(_ text:String,in origin:WeChatWindow) {
+        reset()
+        indicator.hide()
+        label="请核对文字和光标，再点「填入微信」"
+        let panel=WeChatPreviewPanel()
+        weChatPreview=panel
+        let deadline=ContinuousClock.now.advanced(by:.seconds(60))
+        previewWatch=Task { [weak self,weak panel] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds:400_000_000) } catch { return }
+                guard let self,let panel,self.weChatPreview===panel else { return }
+                if !origin.isFrontWindow {
+                    self.hideWeChatPreview()
+                    self.label="未填入 · 请回飞咕复制文字"
+                    return
+                }
+            }
+        }
+        panel.show(text,fill:{ [weak self,weak panel] in
+            guard let self,let panel,self.weChatPreview===panel else { return }
+            if ContinuousClock.now>=deadline {
+                self.discardTranscript()
+                self.status("预览已过期，未填入微信")
+                return
+            }
+            self.hideWeChatPreview()
+            guard self.enabled,!self.testing,!self.skyVoice,self.task==nil,self.gestureRoute==nil,
+                  self.releases.count==0,let draft=self.unsavedTranscript,origin.current else {
+                self.status("未填入 · 请回飞咕复制文字")
+                return
+            }
+            self.intendedPID=origin.pid
+            self.task=Task { [weak self] in
+                await self?.typeWeChatDraft(draft,in:origin,direct:false)
+            }
+        },cancel:{ [weak self,weak panel] in
+            guard let self,let panel,self.weChatPreview===panel else { return }
+            self.discardTranscript()
+            self.status("已取消填入微信")
+        })
     }
     private let browser = BrowserAccessibility()
     private let bluetooth:BluetoothManager
@@ -298,6 +394,7 @@ final class VoiceSender: ObservableObject {
         center.edge = { [weak self] edge,down in
             guard let self else { return }
             self.stopRing()
+            if edge != .down && !edge.isCenterUp { self.weChatDraft=nil }
             if !edge.isBottomRelease { self.bottomPress=nil }
             if edge != .zoomUp && edge != .muteUp { self.soundPress=nil }
             if let button = GuideButton(edge:edge) {
@@ -427,13 +524,27 @@ final class VoiceSender: ObservableObject {
                 return
             }
             self.bluetooth.centerEdge(edge,at:down)
-            if !edge.isCenterUp { self.releases.disarmTap(); self.skyWhiteDown = nil }
+            if !edge.isCenterUp {
+                self.releases.disarmTap()
+                self.skyWhiteDown = nil
+                self.messageBoxTap = nil
+            }
             if edge == .down && self.skyVoice {
                 guard self.canConfirmSky, let spoken = self.skySpoken,
                       self.releases.armDailyWhite(at:down,skyPID:self.skyPID,spoken:spoken) else { return }
                 self.skyWhiteDown = down
             } else if edge == .down && self.acceptsTap {
-                if self.dailyActive {
+                if let front=NSWorkspace.shared.frontmostApplication,
+                   let bundle=front.bundleIdentifier,
+                   bundle == ChatTarget.weChatBundle ||
+                    (self.dailyActive && self.checkTapsOnly && bundle == ChatTarget.weComBundle) {
+                    // No draft reads. A WeChat tap needs a fresh direct-entry
+                    // confirmation both here and at the matching physical release.
+                    if bundle == ChatTarget.weChatBundle,self.weChatDraft?.valid(since:down) != true {
+                        self.weChatDraft=nil
+                    }
+                    self.messageBoxTap = (down,front.processIdentifier,bundle)
+                } else if self.dailyActive {
                     self.releases.armDailyWhite(at:down,skyPID:self.skyApp?.processIdentifier)
                 } else { self.releases.armTap(at:down) }
             }
@@ -471,6 +582,11 @@ final class VoiceSender: ObservableObject {
             }
             switch result {
             case .success(let (destination,outcome)):
+                if destination.target.isMessenger && outcome == .draft {
+                    let hint = self.acceptsTap ? self.tapHint : "请在聊天窗口手动发送"
+                    self.status("已填入 \(destination.target.rawValue) 草稿 · \(hint)")
+                    return
+                }
                 if outcome == .draft, self.dailyActive, destination.insertedInside {
                     self.status("已插入 \(destination.target.rawValue) 草稿 · 发送前请把光标移到末尾")
                     return
@@ -532,6 +648,11 @@ final class VoiceSender: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.lastActivation = uptime()
+                self.weChatDraft=nil
+                if self.weChatPreview != nil {
+                    self.hideWeChatPreview()
+                    self.label="未填入 · 请回飞咕复制文字"
+                }
                 self.cancelHome()
                 self.screenshot.cancel()
                 if self.temporarilyHidden == nil || self.bottomPress?.key != .source {
@@ -589,6 +710,8 @@ final class VoiceSender: ObservableObject {
         backMinimizeEnabled = true
         enabled = true
         dailyRemote = remote
+        weChatDirect = bluetooth.launch.weChatDirectRemote == remote
+        weChatWhite = bluetooth.launch.weChatWhiteRemote == remote
         remembersSkyRelay = bluetooth.launch.skyRelayRemote == remote
         lastFeedbackUntil = 0
         browser.prepare(active:true)
@@ -817,7 +940,7 @@ final class VoiceSender: ObservableObject {
                   let point = DesktopPointer.location else { return false }
             let playButton = SlideShowWindow.isPowerPoint(front.bundleIdentifier) ?
                 SlideShowWindow.powerPointPlayButton(pid:front.processIdentifier,at:point) : nil
-            guard pointerMode || playButton != nil else { return false }
+            guard weChatPreview == nil,pointerMode || playButton != nil else { return false }
             if playButton == nil,
                ChatDelivery.hasFocusedComposer(pid:front.processIdentifier) { return false }
             pointerPress = (id,time,front.processIdentifier,point,playButton)
@@ -1323,7 +1446,41 @@ final class VoiceSender: ObservableObject {
               skyPanel?.present() == true, let spoken = skySpoken else { return false }
         return !spoken.expired
     }
+    private func confirmWeChat(_ down:Double) {
+        guard weChatPreview==nil else { return }
+        let draft=weChatDraft
+        weChatDraft=nil
+        guard weChatWhite && weChatDirect else {
+            status("普通微信请长按黑键听写，填入后手动发送")
+            return
+        }
+        guard let draft,let remote=dailyRemote,!pointerMode,center.active,
+              down>=lastActivation,bluetooth.idleSince(down,remote:remote),
+              draft.confirm(since:down,checkOnly:checkTapsOnly) else {
+            status("未发送 · 需要刚直接填入且未改动的微信草稿")
+            return
+        }
+        status(checkTapsOnly ? "微信白键核对通过 · 未发送" : "已按一次回车 · 请在微信确认发送结果")
+    }
     private func centerTapped(_ down:Double) {
+        if let tap=messageBoxTap, tap.down == down {
+            messageBoxTap=nil
+            guard acceptsTap,AXIsProcessTrusted(),
+                  let front=NSWorkspace.shared.frontmostApplication,front.processIdentifier==tap.pid,
+                  front.bundleIdentifier==tap.bundle else { return }
+            if tap.bundle == ChatTarget.weChatBundle {
+                confirmWeChat(down)
+                return
+            }
+            guard dailyActive,checkTapsOnly,tap.bundle==ChatTarget.weComBundle else { return }
+            let app=AXUIElementCreateApplication(tap.pid)
+            AXUIElementSetMessagingTimeout(app,0.25)
+            let result=AXRead.checkMessageBox(in:app)
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier==tap.pid else { return }
+            firstTapBlock=nil
+            status(result.rawValue,duration:6)
+            return
+        }
         if skyVoice {
             guard !skyHeld, !skySilenceTest, !checkTapsOnly else { return }
             guard skyWhiteDown == down, canConfirmSky, let stream = skyStream else {
@@ -1450,10 +1607,13 @@ final class VoiceSender: ObservableObject {
     func shutdown() { stopCenter();releases.cancel();reset();browser.stop() }
     private func refreshPermissionIfNeeded() { trusted = AXIsProcessTrusted() }
     private func reset() {
+        weChatDraft=nil
+        hideWeChatPreview()
         cancelReminder()
         cancelBack()
         releases.disarmTap()
         blackDown = nil
+        messageBoxTap = nil
         generation &+= 1
         if testing && !enabled { browser.stop() }
         testing = false
@@ -1465,6 +1625,8 @@ final class VoiceSender: ObservableObject {
         focusOnly = false
         gestureRoute = nil
         preflightError = nil
+        localChatOnly = false
+        weChatOrigin = nil
         codexLookup = nil
         focusingFromHelper = false
         check?.invalidate()
@@ -1563,6 +1725,7 @@ final class VoiceSender: ObservableObject {
         return true
     }
     private func stopCenter(keepBack:Bool = false) {
+        hideWeChatPreview()
         cancelHome()
         homeBlockedUntil = 0
         screenshot.cancel()
@@ -1589,6 +1752,8 @@ final class VoiceSender: ObservableObject {
             reset()
             enabled = false
             dailyRemote = nil
+            weChatDirect = false
+            weChatWhite = false
             pointerMode = false
             lastPresentation = nil
             bluetooth.setSending(false)
@@ -1799,6 +1964,7 @@ final class VoiceSender: ObservableObject {
         let pid = sky.processIdentifier
         let stream = SkyStream(silent:skySilenceTest)
         guard bluetooth.routeSky(stream) else { status("请等收音结束再按 Netflix");return }
+        skyPluginIssue = nil
         skyStream = stream
         skyPID = pid
         mayReuseSkyRelay = hasSkyGrant
@@ -1851,7 +2017,10 @@ final class VoiceSender: ObservableObject {
                     do { try await renderer.start() } catch {
                         guard !Task.isCancelled, self.skyStream === stream else { return }
                         self.stopSkyVoice()
-                        self.skyNotice((error as? SkyAudioDevice.Failure)?.rawValue ?? "飞咕麦克风创建失败 · 未传送声音")
+                        let failure = error as? SkyAudioDevice.Failure
+                        let message = failure?.message ?? "飞咕麦克风创建失败 · 未传送声音"
+                        if failure == .unavailable { self.skyPluginIssue = message }
+                        self.skyNotice(message)
                         return
                     }
                     guard !Task.isCancelled, self.skyStream === stream else { _ = renderer.stop();return }
@@ -2310,10 +2479,18 @@ final class VoiceSender: ObservableObject {
         // underneath is still the foreground app. Don't type into that page.
         if route == .current, dailyActive, !checkTapsOnly,
            bundle == ChatTarget.skyBundle || skyApp.map({ !$0.isHidden && ChatDelivery.skyFocused($0.processIdentifier) }) == true {
-            cancel("Skydive 语音未开启 · 按一次 Netflix，再长按黑键")
+            cancel(skyPluginIssue ?? "Skydive 语音未开启 · 按一次 Netflix，再长按黑键")
             return
         }
         gestureRoute = route
+        if route == .current, bundle == ChatTarget.weChatBundle {
+            intendedPID = app.processIdentifier
+            weChatOrigin = WeChatWindow(pid:app.processIdentifier,direct:weChatDirect && dailyActive)
+            localChatOnly = true
+            let hint=weChatWhite && !pointerMode ? "正在听 · 松开只填微信草稿" : "正在听 · 松开填入微信，手动发送"
+            status(weChatDirect ? hint : "按住黑键说话 · 松开预览，点击后才填入微信",temporary:false)
+            return
+        }
         if route == .current, let startedAt, mode != .normal, !checkingCenter,
            releases.armTap(at:startedAt,key:mode == .codexTrial ? .rehearsal : .black) {
             blackDown = startedAt
@@ -2346,13 +2523,29 @@ final class VoiceSender: ObservableObject {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == origin else {
             cancel("前台应用已改变，已取消");return
         }
+        if localChatOnly {
+            guard releases.count == 0 else { cancel("听写处理中，请稍后再试");return }
+            releases.cancel()
+            return
+        }
         if let codexLookup {
             do {
                 destination = try codexLookup.resolve(atCaret:dailyActive && !checkTapsOnly)
                 preflightError = nil
             } catch { report(error);return }
         }
-        if let preflightError { report(preflightError);return }
+        if let preflightError {
+            if route == .current, dailyActive, releases.count == 0,
+               NSWorkspace.shared.frontmostApplication?.bundleIdentifier == ChatTarget.weComBundle,
+               let failure=preflightError as? DictationError,
+               [.noEditor,.chatIdentity,.unreadableEditor].contains(failure) {
+                releases.cancel()
+                localChatOnly = true
+                status("未确认微信输入框 · 松开只在飞咕保留文字",temporary:false)
+                return
+            }
+            report(preflightError); return
+        }
         if let destination {
             guard route == .current, destination.stillFront() else { cancel("对话窗口已变化，已取消");return }
             bind(destination)
@@ -2379,7 +2572,7 @@ final class VoiceSender: ObservableObject {
     }
     private func bind(_ dest:ChatDelivery) {
         destination = dest
-        let draft = dest.recoveredWebBlank || mode != .normal || (dest.target == .codex && !sendToCodex) || (dest.target == .skydive && !sendToSky)
+        let draft = dest.target.isMessenger || dest.recoveredWebBlank || mode != .normal || (dest.target == .codex && !sendToCodex) || (dest.target == .skydive && !sendToSky)
         let action = dest.hasDraft ? (dest.followsCaret ? "按光标位置填入" : "松开追加到") : draft ? "松开只填入" : "松开发送给"
         status("正在收音 · \(action)\(dest.displayName)",temporary:false)
         check = Timer.scheduledTimer(withTimeInterval:0.35,repeats:true) { [weak self] _ in
@@ -2395,6 +2588,14 @@ final class VoiceSender: ObservableObject {
         cancel(destination?.stillFront() == true ? "已聚焦 Skydive · 未收到有效语音，未发送" : "中键无有效语音，未发送")
     }
     private func confirmBlackTap() {
+        if localChatOnly {
+            cancel(weChatWhite ? "黑键只听写 · 请长按说话，松开后核对草稿" : "普通微信请长按黑键听写，填入后手动发送")
+            return
+        }
+        if destination?.target.isMessenger == true {
+            cancel("黑键只听写 · 核对微信对话和正文后短按白键")
+            return
+        }
         guard mode != .normal else { cancel("黑键短按未发送 · 需要确认发送请选「短按确认」");return }
         if dailyActive, gestureRoute == .current, releases.tapIssue == .generating {
             reset()
@@ -2455,10 +2656,40 @@ final class VoiceSender: ObservableObject {
     }
     private func finish(_ audio:PreviewClip?,frames:Int) {
         if preparingSky { cancel("Skydive 还未就绪，未发送。请等目标出现后再松开"); return }
-        guard enabled, let destination else { return }
+        guard enabled else { return }
         if frames == 0 { cancel("已找到输入框，但未收到有效音频。请按住黑键说话两秒再松开");return }
         guard let audio else { cancel("收音不完整或没有语音，未发送");return }
         guard #available(macOS 26.0,*) else { cancel("本机听写需要 macOS 26 或更高版本");return }
+        if localChatOnly {
+            guard let pid=intendedPID,NSWorkspace.shared.frontmostApplication?.processIdentifier==pid
+            else { cancel("前台应用已改变，已取消"); return }
+            let current=generation
+            status(weChatDirect && weChatOrigin != nil ? "正在识别 · 请保持微信光标不动" : "正在本机识别 · 不写入微信",temporary:false)
+            task = Task { [weak self] in
+                do {
+                    let transcript = try ChatTarget.message(try await LocalSpeech.transcribe(audio))
+                    guard let self, self.generation==current, !Task.isCancelled else {return}
+                    // The preview and the eventual keystrokes share the same single-line text.
+                    let text=self.weChatOrigin == nil ? transcript :
+                        transcript.components(separatedBy:.newlines).joined(separator:" ")
+                    self.keepTranscript(text,reason:"未写入微信")
+                    if let origin=self.weChatOrigin,origin.current {
+                        if self.weChatDirect,self.dailyActive,origin.canInsertOnRelease {
+                            await self.typeWeChatDraft(text,in:origin,direct:true)
+                        } else {
+                            self.presentWeChat(text,in:origin)
+                        }
+                    } else {
+                        self.cancel("未写入微信 · 可在飞咕复制听写，保留 60 秒")
+                    }
+                } catch {
+                    guard let self, self.generation==current, !Task.isCancelled else {return}
+                    self.report(error)
+                }
+            }
+            return
+        }
+        guard let destination else { return }
         guard destination.stillFront() else { cancel("对话窗口已变化，已取消");return }
         reset()
         guard releases.enqueue(audio,for:destination,sendCodex:sendToCodex,sendSky:sendToSky,
@@ -2472,12 +2703,13 @@ final class VoiceSender: ObservableObject {
         case .missing: cancel("本机中文听写模型不可用，未发送")
         case .empty: cancel("没有识别出有效文字，未发送")
         case .permission: refreshPermission(); cancel("请允许飞咕使用辅助功能")
-        case .unsupportedApp: cancel("黑键需要当前 AI 对话，聚焦 Skydive 请按 Netflix")
+        case .unsupportedApp: cancel("请点进微信、企业微信或支持的 AI 聊天框")
         case .noWindow: cancel("无法读取前台窗口，请先关闭弹窗再试")
         case .noWebArea: cancel("浏览器还没提供网页控件，请停留 3 秒后重试")
         case .noAddress: cancel("已找到网页，但浏览器没有提供网址，未发送")
         case .noPage: cancel("当前页面不支持，请切回 ChatGPT、豆包或 Codex 对话")
         case .noEditor: cancel("未找到聊天输入框，请点一下任务或消息输入框再试")
+        case .chatIdentity: cancel("未确认当前会话 · 请在微信主窗口选中聊天，再点底部输入框")
         case .ambiguousEditor: cancel("找到多个输入框，请先选中要使用的聊天框")
         case .unreadableEditor: cancel("已找到输入框，无法读取草稿内容，已停止")
         case .focusChanged: cancel("聊天框未获得焦点，已停止，请检查草稿")

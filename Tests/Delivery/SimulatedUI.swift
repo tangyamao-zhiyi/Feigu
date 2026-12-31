@@ -75,6 +75,7 @@ private var browserRequests = [Bool]()
 private var typed = [String]()
 private var maxTyped:Int?
 private var switchAfterFirst = false
+private var changeRecipientOnKeyUp = false
 private var simulateAXNoOp = false
 private var rejectSelectedText = false
 private var suggestion:String?
@@ -117,7 +118,16 @@ func AXUIElementCreateSystemWide() -> AXUIElement { application }
 let AXUIElementCreateApplication:(pid_t)->AXUIElement = { _ in application }
 func AXUIElementSetMessagingTimeout(_ app:AXUIElement,_ timeout:Float) {}
 func AXUIElementGetTypeID() -> CFTypeID { CFGetTypeID(application) }
+func AXUIElementCopyAttributeNames(_ e:AXUIElement,_ out:inout CFArray?) -> AXError {
+    out = Array(e.attributes.keys) as CFArray
+    return .success
+}
 func AXUIElementCopyAttributeValue(_ e:AXUIElement,_ k:CFString,_ out:inout CFTypeRef?) -> AXError {
+    if MessengerFixture.checkingStructure {
+        precondition(![kAXTitleAttribute,kAXDescriptionAttribute,kAXValueAttribute,kAXPlaceholderValueAttribute,
+                       kAXSelectedTextAttribute,kAXSelectedTextRangeAttribute,kAXNumberOfCharactersAttribute,
+                       kAXIdentifierAttribute].contains(k as String),"diagnostic must not fetch private content")
+    }
     out = e.attributes[k as String]
     if e === field, k as String == kAXValueAttribute, let tail = transientHint, typed.count == 1 {
         transientHint = nil
@@ -190,6 +200,10 @@ private var userDragging = false
 private var slideEvents=[Int]()
 private var checkingSlides=false
 enum CGEventSource {
+    static var testCounts=[CGEventType:UInt32]()
+    static func counterForEventType(_ state:CGEventSourceStateID,eventType:CGEventType)->UInt32 {
+        testCounts[eventType,default:0]
+    }
     static func buttonState(_ state:CGEventSourceStateID,button:CGMouseButton)->Bool {
         precondition(button == .left || ((checkingSlides || hitRing != nil || controlPress != nil) && button == .right))
         return userDragging
@@ -313,6 +327,9 @@ final class CGEvent {
                 field.text = changed ? "another edit" : field.text + text
                 var caret = CFRange(location:field.text.utf16.count,length:0)
                 field.attributes[kAXSelectedTextRangeAttribute] = AXValueCreate(.cfRange,&caret)
+            } else if changeRecipientOnKeyUp {
+                changeRecipientOnKeyUp = false
+                MessengerFixture.select(AXUIElement("AXRow"))
             } else if switchAfterFirst {
                 application.attributes[kAXFocusedUIElementAttribute] = button
             }
@@ -336,6 +353,83 @@ private func modelTypedChromeComposer() {
     paragraph.attributes[kAXParentAttribute] = field
     field.attributes[kAXChildrenAttribute] = [paragraph] as NSArray
     group.attributes[kAXChildrenAttribute] = [field,AXUIElement("AXButton"),AXUIElement("AXButton"),button] as NSArray
+}
+// An editor reused across conversations. The AX window, title and focused
+// object deliberately stay identical when a different chat is selected.
+enum MessengerFixture {
+    static var checkingStructure = false
+    static var dictation="模拟听写"
+    static func changeChatOnNextKey() { changeRecipientOnKeyUp=true }
+    static func selectAll() { placeCursor(0,length:field.text.utf16.count) }
+    static let list = AXUIElement("AXTable")
+    static let row = AXUIElement("AXRow")
+    static func frame(_ el:AXUIElement,_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat) {
+        var p=CGPoint(x:x,y:y), s=CGSize(width:w,height:h)
+        el.attributes[kAXPositionAttribute]=AXValueCreate(.cgPoint,&p)
+        el.attributes[kAXSizeAttribute]=AXValueCreate(.cgSize,&s)
+    }
+    static func select(_ chosen:AXUIElement?) {
+        list.attributes[kAXSelectedRowsAttribute] = chosen.map { [$0] as NSArray }
+    }
+    // WeCom's main window can contain four independent tables. Mimic the
+    // observed roles and dimensions, with no row text or window title.
+    static func weComLayout() -> (search:AXUIElement, members:AXUIElement) {
+        configure(ChatTarget.weComBundle)
+        func element(_ role:String, _ rect:CGRect, _ children:[AXUIElement] = []) -> AXUIElement {
+            let node=AXUIElement(role,children)
+            frame(node,rect.minX,rect.minY,rect.width,rect.height)
+            return node
+        }
+        func pane(_ child:AXUIElement) -> AXUIElement { AXUIElement("AXScrollArea",[child]) }
+        frame(win,0,0,1080,760)
+        frame(list,59,63,252,698)
+        frame(field,311,671,608,84)
+        let nav=element("AXTable",CGRect(x:-1,y:81,width:62,height:562))
+        let search=element("AXTextField",CGRect(x:75,y:15,width:180,height:34))
+        let history=element("AXTable",CGRect(x:310,y:63,width:610,height:568))
+        let members=element("AXTable",CGRect(x:919,y:63,width:162,height:698))
+        let body=element("AXSplitGroup",CGRect(x:311,y:64,width:608,height:696),[pane(history),pane(field)])
+        let right=element("AXSplitGroup",CGRect(x:311,y:64,width:769,height:696),[body,pane(members)])
+        let main=element("AXSplitGroup",CGRect(x:60,y:0,width:1020,height:760),[search,pane(list),right])
+        let split=AXUIElement("AXSplitGroup",[pane(nav),main])
+        split.attributes[kAXParentAttribute]=win
+        win.attributes[kAXChildrenAttribute]=[split] as NSArray
+        return (search,members)
+    }
+    static func focusSearch() {
+        let search=AXUIElement("AXTextField")
+        search.attributes[kAXSubroleAttribute]="AXSearchField" as NSString
+        search.attributes[kAXParentAttribute]=win
+        frame(search,75,15,180,34)
+        application.attributes[kAXFocusedUIElementAttribute]=search
+    }
+    // On the tested WeChat 4.2.1 build only three title-bar buttons are visible to AX.
+    static func windowOnlyWeChat() {
+        configure(ChatTarget.weChatBundle)
+        win.attributes[kAXChildrenAttribute]=[AXUIElement("AXButton"),AXUIElement("AXButton"),AXUIElement("AXButton")] as NSArray
+        application.attributes[kAXFocusedUIElementAttribute]=nil
+    }
+    static func configure(_ bundle:String,body:String = "") {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier = bundle
+        application.attributes[kAXFocusedWindowAttribute]=win
+        application.attributes[kAXFocusedUIElementAttribute]=field
+        win.attributes[kAXSubroleAttribute]="AXStandardWindow" as NSString
+        win.attributes[kAXChildrenAttribute]=[list,group] as NSArray
+        group.attributes[kAXParentAttribute]=win
+        group.attributes[kAXChildrenAttribute]=[field] as NSArray
+        field.attributes=[kAXRoleAttribute:"AXTextArea" as NSString,kAXParentAttribute:group,
+                          kAXEnabledAttribute:true as NSNumber,kAXFocusedAttribute:true as NSNumber]
+        list.attributes[kAXParentAttribute]=win
+        row.attributes[kAXParentAttribute]=list
+        select(row)
+        frame(win,0,0,1328,1400)
+        frame(list,164,60,245,1330)
+        frame(group,410,1170,918,230)
+        frame(field,424,1210,890,174)
+        simulateInsertion=true
+        field.text=body
+        placeCursor(body.utf16.count)
+    }
 }
 enum SimulatedWindow {
     static var closedWindows=0
@@ -562,6 +656,135 @@ enum SimulatedChat {
 #else
 @main
 struct TestChatDelivery {
+    @MainActor static func checkMessenger() async throws {
+        for (bundle,target) in [(ChatTarget.weChatBundle,ChatTarget.weChat),(ChatTarget.weComBundle,.weCom)] {
+            func setup(_ text:String = "") { MessengerFixture.configure(bundle,body:text) }
+            @MainActor func snap() throws -> ChatDelivery {
+                try ChatDelivery(expected:1900,allowDraft:true,atCaret:true)
+            }
+            @MainActor func reject(_ reason:String) {
+                precondition((try? snap()) == nil, reason)
+            }
+            let q = DictationQueue { _ in "你好" }
+            let events=keyEvents.count
+            func checkStructure(_ expected:AXRead.MessageBoxCheck) {
+                MessengerFixture.checkingStructure=true
+                defer { MessengerFixture.checkingStructure=false }
+                precondition(AXRead.checkMessageBox(in:application) == expected)
+            }
+            if target == .weCom {
+                let panes=MessengerFixture.weComLayout()
+                checkStructure(.available)
+                field.attributes[kAXSelectedTextRangeAttribute]=nil
+                checkStructure(.noCaret)
+                placeCursor(0)
+                let editor=try snap()
+                let result=try await editor.deliver("核对")
+                precondition(result == .draft && field.text=="核对")
+                let tap=uptime()
+                precondition(q.armDailyWhite(at:tap))
+                try q.checkTap(startedAt:tap,key:.white)
+                application.attributes[kAXFocusedUIElementAttribute]=panes.search
+                checkStructure(.notInComposer)
+                reject("cannot use sidebar search")
+                application.attributes[kAXFocusedUIElementAttribute]=MessengerFixture.list
+                checkStructure(.notInComposer)
+                reject("cannot type in conversation list")
+                application.attributes[kAXFocusedUIElementAttribute]=field
+                MessengerFixture.list.attributes[kAXSelectedRowsAttribute]=[] as NSArray
+                panes.members.attributes[kAXSelectedRowsAttribute]=[AXUIElement("AXRow")] as NSArray
+                checkStructure(.noConversation)
+                reject("member selection must never identify a chat")
+                precondition(keyEvents.count==events && presses==0)
+                print("PASS WeCom split panes, focused composer, conversation vs. members, dry White")
+            } else {
+                setup()
+                win.attributes[kAXChildrenAttribute]=[AXUIElement("AXButton")] as NSArray
+                application.attributes[kAXFocusedUIElementAttribute]=nil
+                checkStructure(.noFocus)
+                reject("window controls alone cannot identify a chat")
+                precondition(!q.armDailyWhite(at:uptime()) && keyEvents.count==events && presses==0)
+                setup("仅手动发送")
+                reject("WeChat must never use automatic delivery, even if the AX editor is present")
+                precondition(!q.armDailyWhite(at:uptime()) && keyEvents.count==events && presses==0)
+                print("PASS WeChat denies both automatic delivery and white-key submission")
+                continue
+            }
+            setup()
+            let chat = try snap()
+            precondition(chat.target == target)
+            let result=try await chat.deliver("你好",sendToCodex:true,sendToSky:true,draftOnly:false)
+            precondition(result == .draft && field.text == "你好" && keyEvents.count==events && presses==0)
+            setup("甲乙"); placeCursor(1)
+            let middle=try snap()
+            try await middle.deliver("补充")
+            precondition(field.text=="甲补充乙")
+            setup("保留");placeCursor(0,length:2)
+            do { try await snap().deliver("测试");fatalError("selection overwritten") } catch {}
+            precondition(field.text=="保留" && !q.armDailyWhite(at:uptime()))
+            setup()
+            let changed=try snap()
+            MessengerFixture.select(AXUIElement("AXRow"))
+            do { try await changed.deliver("私信");fatalError("changed conversation") } catch {}
+            precondition(field.text.isEmpty)
+            setup()
+            changeRecipientOnKeyUp=true
+            do { try await snap().deliver("第一句话");fatalError("sent into reused editor") }
+            catch DictationError.focusChanged {}
+            precondition(field.text=="第" && keyEvents.count==events && presses==0)
+            setup()
+            field.attributes[kAXSubroleAttribute]="AXSearchField" as NSString
+            reject("search")
+            field.attributes[kAXSubroleAttribute]="AXSecureTextField" as NSString
+            reject("secure")
+            setup(); field.attributes[kAXPlaceholderValueAttribute]="搜索" as NSString
+            reject("search hint")
+            setup(); application.attributes[kAXFocusedUIElementAttribute]=button
+            reject("must never search for a different editor")
+            setup(); MessengerFixture.frame(field,170,20,226,40)
+            reject("sidebar")
+            setup(); win.attributes[kAXModalAttribute]=true as NSNumber
+            reject("modal")
+            win.attributes[kAXModalAttribute]=nil
+            setup(); MessengerFixture.select(nil)
+            reject("no conversation anchor")
+            setup()
+            let normal=try snap()
+            let ok=q.enqueue(PreviewClip(rate:16000,samples:[1]),for:normal,sendCodex:true,sendSky:true,draftOnly:false)
+            precondition(ok)
+            for _ in 0..<250 where q.count > 0 { try await Task.sleep(nanoseconds:10_000_000) }
+            precondition(field.text=="你好" && !q.armTap(at:uptime(),key:.black))
+            let dry=uptime()
+            precondition(q.armDailyWhite(at:dry))
+            try q.checkTap(startedAt:dry,key:.white)
+            precondition(field.text=="你好" && keyEvents.count==events && presses==0)
+            let stale=uptime()
+            precondition(q.armDailyWhite(at:stale))
+            MessengerFixture.select(AXUIElement("AXRow"))
+            do { _=try await q.submitTap(startedAt:stale);fatalError("stale white") } catch {}
+            setup("核对原文")
+            let edited=uptime()
+            precondition(q.armDailyWhite(at:edited))
+            field.text="更改正文";placeCursor(4)
+            do { _=try await q.submitTap(startedAt:edited);fatalError("changed draft") } catch {}
+            precondition(keyEvents.count==events && presses==0)
+            let fresh=uptime()
+            precondition(q.armDailyWhite(at:fresh))
+            let dest=try await q.submitTap(startedAt:fresh)
+            precondition(dest==target && field.text.isEmpty && keyEvents.count==events+2 && presses==0)
+            do { _=try await q.submitTap(startedAt:fresh);fatalError("replayed tap") } catch {}
+            setup("回车是换行")
+            newlineOnReturn=true
+            let single=uptime()
+            precondition(q.armDailyWhite(at:single))
+            do { _=try await q.submitTap(startedAt:single);fatalError("false send success") }
+            catch DictationError.unconfirmed {}
+            placeCursor(field.text.utf16.count)
+            precondition(!q.armDailyWhite(at:uptime()) && keyEvents.count==events+4)
+            newlineOnReturn=false
+            print("PASS \(target.rawValue) draft, selection, focus, list change, login/search, black tap, white dry run, edit, one-shot submit, no retry")
+        }
+    }
     @MainActor static func checkUndo(_ target:ChatTarget) async throws {
         let starting = (presses,keyEvents,deletes)
         let q = DictationQueue { clip in clip.samples[0] == 1 ? "第一段" : "再来一段" }
@@ -1848,6 +2071,7 @@ struct TestChatDelivery {
                "no stale-window Escape, chat key, delete, click or wheel fallback")
     }
     @MainActor static func main() async throws {
+        if CommandLine.arguments.contains("--messenger") { try await checkMessenger();return }
         if CommandLine.arguments.contains("--bottom") { await checkBottom();return }
         if CommandLine.arguments.contains("--slideshow") { checkSlideShow();return }
         if CommandLine.arguments.contains("--chrome-draft") { try await checkChromeDraft(); return }
@@ -1864,6 +2088,7 @@ struct TestChatDelivery {
             button.attributes[kAXEnabledAttribute] = NSNumber(value:true)
             for target:ChatTarget in [.chatGPT,.doubao,.codex,.skydive] {
                 switch target {
+                case .weChat,.weCom: preconditionFailure("Native messengers use the dedicated conversation fixture")
                 case .chatGPT:
                     page.attributes[kAXURLAttribute] = NSURL(string:"https://chatgpt.com/c/demo")!
                     field.attributes[kAXDescriptionAttribute] = "询问 ChatGPT" as NSString

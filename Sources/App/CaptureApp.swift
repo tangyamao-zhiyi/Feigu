@@ -21,6 +21,10 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private let location:RecordingLocation
     @Published private(set) var rememberedDaily:UUID?
     @Published private(set) var dailyError:String?
+    @Published private(set) var dailyFolderTarget:UUID?
+    var needsDailyFolder:Bool { dailyFolderTarget != nil }
+    private var promptedFolderFor:UUID?
+    private var choosingFolder = false
     private var dailyAttempts = 0
     private var nextAttempt = 0.0
     @Published private(set) var saveFolder:URL?
@@ -49,7 +53,10 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if self.state.recordingNotice != newState.recordingNotice {
                 self.sender.showRecordingNotice(newState.recordingNotice)
             }
-            if self.state.readyRemote != newState.readyRemote { self.resetDailyAttempts() }
+            if self.state.readyRemote != newState.readyRemote {
+                self.dailyFolderTarget = nil
+                self.resetDailyAttempts()
+            }
             self.state = newState
             if !newState.ready && self.blackFolder != nil {
                 self.blackFolder = nil
@@ -78,20 +85,25 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             sender.forgetSkyRelay()
             bluetooth.launch.rememberDaily(nil)
             rememberedDaily = nil
+            dailyFolderTarget = nil
+            promptedFolderFor = nil
             resetDailyAttempts()
             return
         }
-        guard let id = state.readyRemote, canStartDaily else { return }
+        guard let id = state.readyRemote, canStartDaily, !choosingFolder else { return }
+        promptedFolderFor = nil
         resetDailyAttempts()
         guard activateDaily(for:id) else { return }
         bluetooth.launch.rememberDaily(id)
         rememberedDaily = id
     }
     private func activateDaily(for id:UUID) -> Bool {
-        guard let folder = saveFolder else {
-            dailyError = "请先选择录音保存位置"
+        guard let folder = saveFolder, RecordingLocation.canSave(to:folder) else {
+            if sender.trusted { dailyFolderTarget = id }
+            dailyError = saveFolder == nil ? "请先选择录音保存位置" : "录音保存位置不可用，请重新选择。"
             return false
         }
+        dailyFolderTarget = nil
         dailyError = sender.startDaily(remote:id,folder:folder)
         if dailyError == nil { feedback = "" }
         return dailyError == nil
@@ -103,12 +115,12 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             bluetooth.launch.adoptDailyDefault(id)
             rememberedDaily = bluetooth.launch.dailyRemote
         }
-        guard let id = state.readyRemote, id == rememberedDaily, !sender.dailyActive,
+        guard let id = state.readyRemote, id == rememberedDaily, !sender.dailyActive, !choosingFolder,
               dailyAttempts < 5, uptime() >= nextAttempt, canStartDaily else { return }
         dailyAttempts += 1
         nextAttempt = uptime() + 1
         if activateDaily(for:id) { resetDailyAttempts() }
-        else if !sender.trusted || saveFolder.map(RecordingLocation.canSave(to:)) != true {
+        else if !sender.trusted || needsDailyFolder {
             dailyAttempts = 5
         }
     }
@@ -122,23 +134,39 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         blackFolder == nil && sender.whiteFolder == nil && !state.localMode &&
         !sender.testing && !sender.checkingCenter && !state.centerBusy && state.phase == .idle
     }
+    func promptForDailyFolderIfNeeded() {
+        guard let id = dailyFolderTarget, id == state.readyRemote, promptedFolderFor != id,
+              sender.trusted, canStartDaily else { return }
+        selectRecordingFolder()
+    }
     func selectRecordingFolder() {
-        guard canChooseFolder else { return }
+        guard canChooseFolder, !choosingFolder else { return }
+        let target = dailyFolderTarget
+        if let target { promptedFolderFor = target }
         let panel = NSOpenPanel()
         panel.title = fg("录音保存位置")
-        panel.message = fg("选择保存 WAV 录音的文件夹")
-        panel.prompt = fg("选择文件夹")
-        panel.directoryURL = saveFolder ?? FileManager.default.urls(for:.musicDirectory,in:.userDomainMask).first
+        panel.message = fg(target == nil ? "选择保存 WAV 录音的文件夹" : "请选择保存 WAV 录音的文件夹。确认后启用日常模式，不会开始录音。")
+        panel.prompt = fg(target == nil ? "选择文件夹" : "确认并启用")
+        if let saveFolder, RecordingLocation.isDirectory(saveFolder) { panel.directoryURL = saveFolder }
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url, canChooseFolder else { return }
+        // The system panel runs a nested event loop. Don't reopen it on an
+        // activation notification, or apply the choice to a different remote.
+        choosingFolder = true
+        let result = panel.runModal()
+        choosingFolder = false
+        guard result == .OK, let url = panel.url, canChooseFolder,
+              target == dailyFolderTarget else { return }
         guard location.select(url) else { feedback = "该文件夹不可写，请更换保存位置。"; return }
         if playingFile != nil { stopPlayback() }
         saveFolder = url
+        dailyFolderTarget = nil
+        promptedFolderFor = nil
         resetDailyAttempts()
         feedback = ""
+        if let target, state.readyRemote == target, sender.trusted { setDaily(true) }
     }
     func openRecordings() {
         guard let folder = saveFolder, RecordingLocation.isDirectory(folder), NSWorkspace.shared.open(folder) else {
@@ -183,6 +211,21 @@ final class CaptureModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         autoConnect = value
         bluetooth.setAutoConnect(value)
         feedback = ""
+    }
+    var canReleaseRemote:Bool {
+        state.readyRemote != nil && state.ready && state.phase == .idle && !state.centerBusy &&
+        !state.savingAudio && state.recordingNotice == nil && !state.localMode && state.preview == .off &&
+        !playing && !preparing && !choosingFolder && sender.idleForDaily && !sender.skyVoice &&
+        sender.unsavedTranscript == nil
+    }
+    func releaseRemote(_ remote:UUID) -> Bool {
+        guard canReleaseRemote, remote == state.readyRemote, bluetooth.releaseForOtherMac(remote) else {
+            feedback = "切换已取消，请等遥控器空闲后再试。"
+            return false
+        }
+        autoConnect = false
+        feedback = "本机飞咕已断开。若系统蓝牙仍连接，请断开这只遥控器。切回来时点「连接遥控器」。"
+        return true
     }
     func restoreConnection() {
         guard let id = bluetooth.launch.target else { return }
@@ -397,6 +440,9 @@ struct DiagnosticsHeader:View {
 
 struct CaptureView:View {
     @AppStorage(FeiguLanguage.key) private var language = FeiguLanguage.initial
+    private typealias TransferState<Value> = SwiftUI.State<Value>
+    @TransferState private var switchingMac = false
+    @TransferState private var releaseTarget:UUID?
     @ObservedObject var model:CaptureModel
     @ObservedObject var sender:VoiceSender
     init(model:CaptureModel) {
@@ -428,7 +474,8 @@ struct CaptureView:View {
             if sender.dailyActive {
                 return sender.recentDailyStatus ?? (sender.pointerMode ? "鼠标模式 · 圆环移动 · 白键点击" : "长按黑键听写 · 长按白键录音")
             }
-            if model.dailyRequested { return sender.trusted ? "正在接入遥控器按键" : "等待辅助功能授权 · 已保留日常模式" }
+            if sender.trusted && model.needsDailyFolder { return "日常模式未启用 · 等待选择录音保存位置" }
+            if model.dailyRequested { return sender.trusted ? (model.dailyError ?? "正在接入遥控器按键") : "等待辅助功能授权 · 已保留日常模式" }
             if sender.whiteFolder != nil { return "长按白键 2 秒开始录音" }
             if state.preview == .armed { return "按住黑键试听 · 不发送" }
             if sender.shortcutsOnly { return "仅切换应用" }
@@ -457,10 +504,40 @@ struct CaptureView:View {
             Toggle(fg("自动连接"),isOn:Binding(get:{model.autoConnect},set:model.setAutoConnect))
                 .toggleStyle(.checkbox).font(.callout)
                 .help(fg("启动时连接上次使用的遥控器。主动断开会取消自动连接。"))
+            Button {
+                releaseTarget = state.readyRemote
+                switchingMac = true
+            } label: {
+                Label(fg("换台 Mac"),systemImage:"arrow.left.arrow.right")
+            }.popover(isPresented:$switchingMac) {
+                macTransfer
+            }
             Button(fg(state.running ? "断开连接" : "连接遥控器")) { model.connection() }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .help(fg(state.running ? "断开并关闭自动连接" : "连接遥控器"))
         }
+    }
+    private var macTransfer:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(fg("一只遥控器，轮流用两台 Mac")).font(.headline)
+            Text(fg("当前 Mac 先断开飞咕并关闭自动连接。若系统蓝牙仍显示已连接，只断开 Chromecast 遥控器，保留配对。"))
+            Text(fg("另一台 Mac 在蓝牙中连接遥控器，再点飞咕的「连接遥控器」。如需配对，同时按住返回和 Home，直到指示灯闪烁。"))
+            if let id = releaseTarget {
+                if !model.canReleaseRemote || state.readyRemote != id {
+                    Text(fg("请先结束录音、语音或测试，处理未写入的听写，再切换。")).foregroundStyle(.orange)
+                }
+                Button(fg("断开本机飞咕并打开蓝牙设置")) {
+                    switchingMac = false
+                    if model.releaseRemote(id) { NSWorkspace.shared.open(RemoteBluetoothPanel.settingsURL) }
+                }.disabled(!model.canReleaseRemote || state.readyRemote != id)
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button(fg("打开蓝牙设置")) {
+                    switchingMac = false
+                    NSWorkspace.shared.open(RemoteBluetoothPanel.settingsURL)
+                }.buttonStyle(.borderedProminent)
+            }
+        }.fixedSize(horizontal:false,vertical:true).frame(width:310,alignment:.leading).padding(18)
     }
     private var waveform:some View {
         VStack(spacing:8) {
@@ -520,6 +597,10 @@ struct CaptureView:View {
                         Button(fg("测试短按（不发送）")) { sender.setTapCheck(true) }.disabled(busy)
                     }
                 }
+                if sender.checkTapsOnly && !sender.ringOnly && !sender.skySilenceTest {
+                    Text(fg("普通微信开启白键发送后，请先直接听写一段再短按白键核对。企业微信可用空白消息框。"))
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                }
                 if let reason = sender.firstTapBlock {
                     Text(fg("首次拦截 · " + reason)).font(.callout).foregroundStyle(.secondary)
                 }
@@ -574,8 +655,17 @@ struct CaptureView:View {
             }
         }.padding(GuideLayout.inset).frame(minWidth:824,idealWidth:GuideLayout.initial.width,
                             minHeight:654,idealHeight:GuideLayout.initial.height)
+        .onAppear(perform:offerFolderWhenActive)
+        .onChange(of:model.dailyFolderTarget) { _ in offerFolderWhenActive() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshAuthorization()
+            offerFolderWhenActive()
+        }
+    }
+    private func offerFolderWhenActive() {
+        // Let SwiftUI finish layout before AppKit starts the modal event loop.
+        DispatchQueue.main.async {
+            if NSApp.isActive { model.promptForDailyFolderIfNeeded() }
         }
     }
     @ViewBuilder private var controls:some View {
@@ -586,17 +676,25 @@ struct CaptureView:View {
                         ScrollView { Text(text).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
                             .frame(maxHeight:80)
                     }
+                    Button(fg("复制文字")) {
+                        guard sender.unsavedTranscript == text else {return}
+                        let board = NSPasteboard.general
+                        board.clearContents()
+                        model.feedback = board.setString(text,forType:.string) ? "听写已复制 · 请核对聊天后粘贴" : "复制失败，请选择文字手动复制"
+                    }
                     Button(fg("清除")) { sender.discardTranscript() }
                 }.onDisappear { model.showTranscript = false }
             }
             if #available(macOS 26.0,*) {
                 DailyControls(model:model,sender:sender)
             }
-            SettingsGroup {
-                RecordingControls(model:model,sender:sender)
-                if !model.dailyRequested && !blackRecording && sender.whiteFolder == nil {
-                    Divider()
-                    preview
+            if !model.needsDailyFolder || !sender.trusted {
+                SettingsGroup {
+                    RecordingControls(model:model,sender:sender)
+                    if !model.dailyRequested && !blackRecording && sender.whiteFolder == nil {
+                        Divider()
+                        preview
+                    }
                 }
             }
             if !model.dailyRequested && !blackRecording && sender.trusted, #available(macOS 26.0,*) {
@@ -639,7 +737,13 @@ private struct DailyControls:View {
         HStack(spacing:8) {
             ControlTitle("Skydive 实时语音","mic")
             Spacer()
-            if sender.remembersSkyRelay {
+            if let issue = sender.skyPluginIssue, !sender.skyVoice {
+                Text(fg(issue)).font(.callout.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+                    .padding(.vertical,6)
+                if sender.remembersSkyRelay {
+                    Button(fg("取消记住")) { sender.forgetSkyRelay() }
+                }
+            } else if sender.remembersSkyRelay {
                 Text(fg("已记住此遥控器")).font(.callout).foregroundStyle(.secondary)
                 Button(fg("取消记住")) { sender.forgetSkyRelay() }
                     .help(fg("结束飞咕的 Skydive 麦克风连接，下次重新确认。"))
@@ -695,6 +799,30 @@ private struct DailyControls:View {
             }.padding(.vertical,6)
         }
     }
+    private var weChatHint:String {
+        if !sender.weChatDirect { return "当前先预览。开启后写入光标处，飞咕无法确认收件人。" }
+        if !sender.weChatWhite { return "先点消息框再听写。开启白键发送后，短按相当于按一次回车。" }
+        if sender.checkTapsOnly { return "先直接听写一段，再短按白键核对。测试期间不按回车。" }
+        if sender.pointerMode { return "鼠标模式下白键用于点击。请退出鼠标模式，再听写和确认发送。" }
+        return "请核对聊天和全部文字。60 秒内短按白键回车，切换或改字后请手动发送。"
+    }
+    private var weChatPreference:some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:16) {
+                ControlTitle("普通微信","message")
+                Spacer(minLength:4)
+                Toggle(fg("松开黑键直接填入"),isOn:Binding(get:{ sender.weChatDirect },set:{ sender.setWeChatDirect($0) }))
+                    .accessibilityLabel(Text(fg("普通微信 · 松开黑键直接填入")))
+                Toggle(fg("短按白键发送"),isOn:Binding(get:{ sender.weChatWhite },set:{ sender.setWeChatWhite($0) }))
+                    .accessibilityLabel(Text(fg("普通微信 · 短按白键发送")))
+                    .disabled(!sender.weChatDirect)
+            }.toggleStyle(.switch).controlSize(.small)
+            Text(fg(weChatHint)).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal:false,vertical:true).padding(.leading,27)
+        }
+        .disabled(busy || !sender.idleForDaily)
+        .padding(.vertical,8)
+    }
     private var commonKeys:some View {
         Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:10) {
             GridRow {
@@ -730,6 +858,7 @@ private struct DailyControls:View {
                     row("PPT 放映",sender.pointerMode ? "退出鼠标模式后左右翻页" : "圆环左右翻页")
                     row("短按返回键","退出放映")
                 }
+                GridRow { row("普通微信",sender.weChatWhite ? "听写后白键确认" : (sender.weChatDirect ? "松开填入，手动发送" : "点浮窗填入，手动发送")); row("企业微信","核对后白键发送") }
                 GridRow { row("YouTube","显示 / 收起飞咕"); row("长按 YouTube","返回已打开的 PPT") }
                 GridRow { row("短按信号源","恢复原画面 / 上一应用"); row("信号源 1 秒","暂时隐藏应用 · 短按恢复") }
                 GridRow { row("短按返回键","撤听写 / 删一字"); row("返回键 1 秒","松手最小化窗口") }
@@ -787,14 +916,16 @@ private struct DailyControls:View {
                     } else if sender.checkTapsOnly {
                         Text(fg("短按只核对，不发送")).foregroundStyle(.orange)
                         Button(fg("结束核对")) { sender.setTapCheck(false) }.disabled(busy)
-                            .help(fg("所有聊天恢复短按发送。结束核对不会提交现有文字。"))
+                            .help(fg("结束核对不会提交现有文字。普通微信请清除测试草稿后重新听写。"))
                     } else if sender.pointerMode {
                         Label(fg("鼠标模式"),systemImage:"cursorarrow").foregroundStyle(Color.accentColor)
                     } else {
-                        Text(fg("听写已开启 · 白键确认发送")).foregroundStyle(.secondary)
+                        Text(fg("听写已开启")).foregroundStyle(.secondary)
                     }
                 } else if !sender.trusted {
                     Text(fg(model.dailyRequested ? "已记住 · 等待授权" : "请先完成上方授权")).foregroundStyle(.secondary)
+                } else if model.needsDailyFolder {
+                    Button(fg("暂不启用")) { model.setDaily(false) }.buttonStyle(.link)
                 } else if model.dailyRequested {
                     if model.dailyError != nil {
                         Button(fg("重试")) { model.setDaily(true) }.disabled(!model.canStartDaily)
@@ -804,10 +935,12 @@ private struct DailyControls:View {
                 } else {
                     Text(fg("听写、录音和快捷键一起用")).foregroundStyle(.secondary)
                 }
-                Toggle(fg("日常模式"),isOn:Binding(get:{model.dailyRequested},set:model.setDaily))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    .disabled(!sender.trusted || (model.dailyRequested ? sender.dailyActive && (busy || sender.checkTapsOnly) : !model.canStartDaily))
-                    .help(fg("记住这只遥控器，重连后恢复按键。开启后独占遥控器。关闭后可单独设置。"))
+                if !model.needsDailyFolder {
+                    Toggle(fg("日常模式"),isOn:Binding(get:{model.dailyRequested},set:model.setDaily))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .disabled(!sender.trusted || (model.dailyRequested ? sender.dailyActive && (busy || sender.checkTapsOnly) : !model.canStartDaily))
+                        .help(fg("记住这只遥控器，重连后恢复按键。开启后独占遥控器。关闭后可单独设置。"))
+                }
             }.frame(minHeight:40)
             if sender.checkTapsOnly && !sender.dailyActive {
                 HStack {
@@ -815,6 +948,11 @@ private struct DailyControls:View {
                     Spacer()
                     Button(fg("结束核对")) { sender.setTapCheck(false) }.disabled(busy || !sender.idleForDaily)
                 }.padding(.bottom,6)
+            }
+            if sender.dailyActive && !sender.skyVoice && !sender.ringOnly && !sender.skySilenceTest &&
+               model.state.recordingNotice == nil {
+                Divider()
+                weChatPreference
             }
             if !sender.checkTapsOnly && model.state.recordingNotice == nil {
                 skyConsent
@@ -830,6 +968,23 @@ private struct DailyControls:View {
                 } else {
                     modeKeys
                 }
+            } else if model.needsDailyFolder && sender.trusted {
+                HStack(spacing:10) {
+                    Image(systemName:"folder.fill").font(.title2).foregroundStyle(.orange)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(fg(model.saveFolder == nil ? "请选择录音保存位置" : "原录音文件夹不可用")).font(.headline)
+                        if let old = model.saveFolder {
+                            Text((old.path as NSString).abbreviatingWithTildeInPath)
+                                .lineLimit(1).truncationMode(.middle).help(old.path)
+                        }
+                        Text(fg("确认后启用日常模式，不会开始录音。")).font(.callout)
+                    }.fixedSize(horizontal:false,vertical:true)
+                    Spacer(minLength:0)
+                    Button(fg("选择文件夹并启用…"),action:model.selectRecordingFolder)
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(!model.canStartDaily || !model.canChooseFolder)
+                }.padding(12).background(Color.orange.opacity(0.10),in:RoundedRectangle(cornerRadius:10))
+                    .padding(.bottom,10)
             } else if let error = model.dailyError {
                 Text(fg("未启用 · " + error)).foregroundStyle(.orange).font(.callout).padding(.bottom,8)
             }

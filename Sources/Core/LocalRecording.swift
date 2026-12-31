@@ -5,21 +5,15 @@ import Foundation
 /// Do not redirect recordings when a chosen volume is missing.
 struct RecordingLocation {
     private let defaults:UserDefaults
-    private let suggested:URL?
     private let key = "recordingFolderPath"
 
-    init(defaults:UserDefaults = .standard, suggested:URL? = FileManager.default
-        .urls(for:.musicDirectory,in:.userDomainMask).first?.appendingPathComponent("遥控器录音",isDirectory:true)) {
+    init(defaults:UserDefaults = .standard) {
         self.defaults = defaults
-        self.suggested = suggested
     }
 
     var folder:URL? {
-        if let path = defaults.string(forKey:key), path.hasPrefix("/") {
-            return URL(fileURLWithPath:path,isDirectory:true)
-        }
-        guard let suggested, Self.isDirectory(suggested) else { return nil }
-        return suggested
+        guard let path = defaults.string(forKey:key), path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath:path,isDirectory:true)
     }
 
     static func isDirectory(_ url:URL) -> Bool {

@@ -3,6 +3,21 @@ import Foundation
 
 private var granted = true
 func AXIsProcessTrusted()->Bool { granted }
+func CGPreflightPostEventAccess()->Bool { granted }
+func AXUIElementGetPid(_ node:AXUIElement,_ pid:inout pid_t)->AXError { pid=1900;return .success }
+// Simulate confirming or cancelling the system folder chooser without opening a real window.
+@MainActor final class NSOpenPanel {
+    static var selection:URL?
+    static var presentations=0
+    var title:String?, message="", prompt="", directoryURL:URL?
+    var canChooseDirectories=false, canChooseFiles=true, allowsMultipleSelection=true, canCreateDirectories=false
+    var url:URL? { Self.selection }
+    func runModal() -> NSApplication.ModalResponse {
+        precondition(canChooseDirectories && !canChooseFiles && !allowsMultipleSelection)
+        Self.presentations += 1
+        return url == nil ? .cancel : .OK
+    }
+}
 final class CenterKeyHID {
     static var current:CenterKeyHID?
     static var denied = false
@@ -26,6 +41,17 @@ final class CenterKeyHID {
         precondition(active)
         if let change = parser.accept(id:id,data:bytes,at:t) { edge?(change,t) }
     }
+}
+// Replace the floating window at the AppKit boundary. Only the simulated
+// user's click may request the insertion, never presentation of the panel.
+@MainActor final class WeChatPreviewPanel {
+    static var text:String?
+    static var fill:(()->Void)?
+    static var cancel:(()->Void)?
+    func show(_ text:String,fill:@escaping ()->Void,cancel:@escaping ()->Void) {
+        Self.text=text;Self.fill=fill;Self.cancel=cancel
+    }
+    func hide() { Self.text=nil; Self.fill=nil; Self.cancel=nil }
 }
 @MainActor final class VoiceIndicator {
     func show(_ label:String,temporary:Bool,recording:Bool = false,duration:Double = 4,
@@ -229,6 +255,11 @@ func check(_ success:Bool,_ label:String) {
     print("PASS " + label)
 }
 @main struct Simulation {
+    static func selectedFolder(_ dir:URL, defaults:UserDefaults) -> RecordingLocation {
+        let location = RecordingLocation(defaults:defaults)
+        precondition(location.select(dir))
+        return location
+    }
     @MainActor static func main() async throws {
         let id = UUID(), suite = "DailyFixture-" + UUID().uuidString
         let prefs = UserDefaults(suiteName:suite)!
@@ -254,7 +285,8 @@ func check(_ success:Bool,_ label:String) {
             return
         }
         let launch = LaunchConnection(defaults:prefs)
-        let location = RecordingLocation(defaults:prefs,suggested:dir)
+        let choosing = CommandLine.arguments.contains("--folder")
+        let location = choosing ? RecordingLocation(defaults:prefs) : selectedFolder(dir,defaults:prefs)
         launch.remember(id)
         let bt = BluetoothManager(launch:launch)
         let model = CaptureModel(bluetooth:bt,location:location)
@@ -267,6 +299,57 @@ func check(_ success:Bool,_ label:String) {
             bt.flush()
         }
         bt.connectFake(id); await drain()
+        if CommandLine.arguments.contains("--switch-mac") {
+            await drain()
+            check(model.canReleaseRemote && sender.dailyActive && bt.armed,"a paired idle Mac can release the remote")
+            check(!model.releaseRemote(UUID()) && launch.enabled && bt.armed,"a stale device cannot release this connection")
+            bt.skyStart(1)
+            check(!bt.releaseForOtherMac(id) && launch.enabled,"reject release while speech starts before a UI refresh")
+            bt.skyRelease(2)
+            await drain()
+            bt.disconnectFake(); await drain()
+            bt.connectFake(id); await drain(); await drain()
+            check(model.releaseRemote(id),"explicit handoff accepted")
+            await drain()
+            check(!model.state.running && !sender.dailyActive && bt.off && !model.autoConnect &&
+                  !launch.enabled && launch.target == nil && launch.dailyRemote == id,
+                  "handoff stops reconnect and keys, preserves daily profile")
+            let relaunch = LaunchConnection(defaults:prefs)
+            check(!relaunch.enabled && relaunch.target == nil,"old Mac does not reconnect on relaunch")
+            bt.connectFake(id); await drain()
+            check(sender.dailyActive && bt.armed && !launch.enabled && !bt.recording,
+                  "manual reconnection restores controls without silently enabling reconnect")
+            print("PASS switch Mac")
+            return
+        }
+        if choosing {
+            model.promptForDailyFolderIfNeeded()
+            model.refreshAuthorization()
+            model.promptForDailyFolderIfNeeded()
+            bt.step(1); await drain()
+            model.promptForDailyFolderIfNeeded()
+            check(NSOpenPanel.presentations == 1 && model.needsDailyFolder && !sender.dailyActive &&
+                  location.folder == nil && bt.off,
+                  "first use asks once and cancellation stays off across permission checks and remote updates")
+            NSOpenPanel.selection = dir
+            model.selectRecordingFolder()
+            await drain()
+            check(location.folder == dir && sender.dailyActive && sender.whiteFolder == dir && bt.armed && !bt.recording,
+                  "confirming a first folder immediately enables daily mode without starting a recording")
+            model.setDaily(false); await drain()
+            let moved = dir.appendingPathComponent("removed",isDirectory:true)
+            try FileManager.default.createDirectory(at:moved,withIntermediateDirectories:false)
+            NSOpenPanel.selection = moved
+            model.selectRecordingFolder()
+            try FileManager.default.removeItem(at:moved)
+            NSOpenPanel.selection = nil
+            model.setDaily(true)
+            model.promptForDailyFolderIfNeeded()
+            check(model.needsDailyFolder && location.folder == moved && NSOpenPanel.presentations == 4 &&
+                  !sender.dailyActive && bt.off,
+                  "an unavailable previous choice asks again and never silently replaces the destination")
+            return
+        }
         check(sender.dailyActive && sender.enabled && sender.mode == .draftOnly && bt.armed && !bt.recording,
               "remembered remote starts in dictation with manual confirmation and no recording")
         granted = false
@@ -408,7 +491,7 @@ func check(_ success:Bool,_ label:String) {
         let launch = LaunchConnection(defaults:prefs), id = UUID()
         launch.remember(id)
         let bt = BluetoothManager(launch:launch)
-        let model = CaptureModel(bluetooth:bt,location:RecordingLocation(defaults:prefs,suggested:dir))
+        let model = CaptureModel(bluetooth:bt,location:selectedFolder(dir,defaults:prefs))
         let sender = model.sender
         defer { sender.shutdown();bt.flush() }
         bt.connectFake(id)
@@ -845,7 +928,7 @@ func check(_ success:Bool,_ label:String) {
         launch.rememberDaily(id)
         launch.rememberSkyRelay(id)
         let bt=BluetoothManager(launch:launch)
-        let model=CaptureModel(bluetooth:bt,location:RecordingLocation(defaults:prefs,suggested:dir))
+        let model=CaptureModel(bluetooth:bt,location:selectedFolder(dir,defaults:prefs))
         let sender=model.sender
         defer { sender.shutdown();bt.flush() }
         func wait(_ condition:()->Bool) async throws {
@@ -876,6 +959,269 @@ func check(_ success:Bool,_ label:String) {
                   SkyRenderer.current==nil && launch.skyRelayRemote==id,
                   app+" only inserts a draft on release, preserving the Skydive choice")
         }
+        guard let hid=CenterKeyHID.current else { fatalError("No mock daily remote") }
+        MessengerFixture.windowOnlyWeChat()
+        MessengerFixture.checkingStructure=true
+        bt.simulateAudio(white:false,at:uptime())
+        try await wait { sender.idleForDaily && sender.unsavedTranscript=="模拟听写" }
+        check(WeChatPreviewPanel.text=="模拟听写" && SimulatedChat.text.isEmpty &&
+              SimulatedChat.keys==keys && SimulatedChat.clicks==clicks,
+              "WeChat with window controls only previews on release, without writing or sending")
+        let click=WeChatPreviewPanel.fill
+        click?()
+        click?()
+        try await wait { sender.idleForDaily }
+        check(SimulatedChat.text=="模拟听写" && WeChatPreviewPanel.text==nil &&
+              SimulatedChat.keys==keys && SimulatedChat.clicks==clicks,
+              "a deliberate WeChat preview click types the shown words just once and never presses Return")
+        sender.discardTranscript()
+        MessengerFixture.checkingStructure=false
+        func preview() async throws {
+            MessengerFixture.windowOnlyWeChat()
+            bt.simulateAudio(white:false,at:uptime())
+            try await wait { sender.idleForDaily && WeChatPreviewPanel.text != nil }
+        }
+        try await preview()
+        let oldClick=WeChatPreviewPanel.fill
+        let workspace=NSWorkspace.shared
+        let wechat=workspace.frontmostApplication
+        let other=NSRunningApplication(pid:1902)
+        workspace.frontmostApplication=other
+        workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,
+            object:nil,userInfo:[NSWorkspace.applicationUserInfoKey:other])
+        try await Task.sleep(nanoseconds:80_000_000)
+        workspace.frontmostApplication=wechat
+        oldClick?()
+        try await Task.sleep(nanoseconds:120_000_000)
+        check(WeChatPreviewPanel.text==nil && sender.unsavedTranscript=="模拟听写" &&
+              SimulatedChat.text.isEmpty && SimulatedChat.keys==keys,
+              "switching apps invalidates a WeChat preview even after returning, copy remains available")
+        sender.discardTranscript()
+        try await preview()
+        let cancelled=WeChatPreviewPanel.fill
+        WeChatPreviewPanel.cancel?()
+        cancelled?()
+        check(sender.unsavedTranscript==nil && WeChatPreviewPanel.text==nil &&
+              SimulatedChat.keys==keys && SimulatedChat.text.isEmpty,"cancel discards the preview and invalidates its button")
+        try await preview()
+        SimulatedWindow.closeFixture()
+        WeChatPreviewPanel.fill?()
+        try await wait { sender.idleForDaily }
+        check(SimulatedChat.text.isEmpty && sender.unsavedTranscript=="模拟听写" && SimulatedChat.keys==keys,
+              "opening another window in the same WeChat process cannot retarget a preview")
+        SimulatedWindow.closeFixture(false)
+        sender.discardTranscript()
+        try await preview()
+        MessengerFixture.focusSearch()
+        WeChatPreviewPanel.fill?()
+        try await wait { sender.idleForDaily }
+        check(SimulatedChat.text.isEmpty && SimulatedChat.keys==keys && sender.unsavedTranscript=="模拟听写",
+              "a known search field blocks WeChat insertion even after the user clicks")
+        sender.discardTranscript()
+        MessengerFixture.configure(ChatTarget.weChatBundle,body:"保留")
+        bt.simulateAudio(white:false,at:uptime())
+        try await wait { sender.idleForDaily && WeChatPreviewPanel.text != nil }
+        MessengerFixture.selectAll()
+        WeChatPreviewPanel.fill?()
+        try await wait { sender.idleForDaily }
+        check(SimulatedChat.text=="保留" && SimulatedChat.keys==keys,
+              "a visible selection is not overwritten by WeChat dictation")
+        sender.discardTranscript()
+        MessengerFixture.configure(ChatTarget.weChatBundle)
+        bt.simulateAudio(white:false,at:uptime())
+        try await wait { sender.idleForDaily && WeChatPreviewPanel.text != nil }
+        MessengerFixture.changeChatOnNextKey()
+        WeChatPreviewPanel.fill?()
+        try await wait { sender.idleForDaily }
+        check(SimulatedChat.text=="模" && sender.unsavedTranscript=="模拟听写" && SimulatedChat.keys==keys,
+              "stop mid-sentence on an exposed conversation change without retrying or submitting")
+        sender.discardTranscript()
+        MessengerFixture.dictation="下午 3 点在 A 区见。\n请带上材料，\u{2028}到场后给我留言。"
+        let expected="下午 3 点在 A 区见。 请带上材料， 到场后给我留言。"
+        try await preview()
+        let shown=WeChatPreviewPanel.text
+        WeChatPreviewPanel.fill?()
+        try await wait { sender.idleForDaily }
+        check(shown==expected && SimulatedChat.text==expected && SimulatedChat.keys==keys &&
+              SimulatedChat.clicks==clicks,"Chinese, numbers, punctuation and line breaks preview and type identically without Return")
+        MessengerFixture.dictation="模拟听写"
+        sender.discardTranscript()
+        // Direct insert is opt-in and must work even without an AX composer.
+        sender.setWeChatDirect(true)
+        MessengerFixture.windowOnlyWeChat()
+        MessengerFixture.checkingStructure=true
+        MessengerFixture.dictation="今天下午三点，我们在会议室碰面。请带上材料，到场后给我留言。"
+        let black=uptime()
+        bt.skyStart(black)
+        try await Task.sleep(nanoseconds:150_000_000)
+        check(SimulatedChat.text.isEmpty && WeChatPreviewPanel.text==nil,"direct mode waits for Black release")
+        bt.skyRelease(black)
+        try await wait { sender.idleForDaily }
+        check(SimulatedChat.text=="今天下午三点，我们在会议室碰面。请带上材料，到场后给我留言。" &&
+              WeChatPreviewPanel.text==nil && SimulatedChat.keys==keys && SimulatedChat.clicks==clicks,
+              "remembered WeChat direct mode inserts a sentence on Black release with no click or Return")
+        MessengerFixture.checkingStructure=false
+        MessengerFixture.dictation="模拟听写"
+        for event in [CGEventType.leftMouseDown,.keyDown] {
+            MessengerFixture.windowOnlyWeChat()
+            let started=uptime()
+            bt.skyStart(started)
+            try await Task.sleep(nanoseconds:120_000_000)
+            CGEventSource.testCounts[event,default:0] += 1
+            bt.skyRelease(started)
+            try await wait { sender.idleForDaily }
+            check(WeChatPreviewPanel.text=="模拟听写" && SimulatedChat.text.isEmpty &&
+                  SimulatedChat.keys==keys,"a click or keystroke during Black hold falls back to preview")
+            WeChatPreviewPanel.cancel?()
+        }
+        // A direct-entry preference on its own never authorizes Return.
+        MessengerFixture.configure(ChatTarget.weChatBundle,body:"待核对")
+        let white=uptime()
+        hid.key(7,white);hid.key(0,white+0.14)
+        try await Task.sleep(nanoseconds:700_000_000)
+        check(SimulatedChat.text=="待核对" && SimulatedChat.keys==keys && sender.label.contains("手动发送"),
+              "WeChat direct insertion alone cannot send even with an accessible composer")
+        // Only the physical remote can confirm a fresh direct-entry draft.
+        func dictateWeChat() async throws {
+            MessengerFixture.windowOnlyWeChat()
+            bt.simulateAudio(white:false,at:uptime())
+            try await wait { sender.idleForDaily && SimulatedChat.text=="模拟听写" }
+        }
+        func tapWeChat() async throws {
+            let down=uptime()
+            hid.key(7,down)
+            hid.key(0,down+0.14)
+            try await Task.sleep(nanoseconds:680_000_000)
+        }
+        MessengerFixture.checkingStructure=true
+        sender.setWeChatWhite(true)
+        try await dictateWeChat()
+        check(SimulatedChat.keys==keys && SimulatedChat.clicks==clicks,
+              "WeChat opt-in never posts Return on Black release")
+        try await tapWeChat()
+        check(SimulatedChat.keys==keys+[true,false] && SimulatedChat.text.isEmpty && SimulatedChat.clicks==clicks,
+              "opted-in WeChat posts one plain Return pair only on a fresh physical White tap")
+        try await tapWeChat()
+        check(SimulatedChat.keys==keys+[true,false] && SimulatedChat.clicks==clicks,
+              "a second White tap cannot reuse the WeChat draft")
+        let afterReturn=SimulatedChat.keys
+        sender.setTapCheck(true)
+        try await dictateWeChat()
+        try await tapWeChat()
+        check(sender.label.contains("核对通过") && sender.label.contains("未发送") &&
+              SimulatedChat.keys==afterReturn && SimulatedChat.text=="模拟听写",
+              "WeChat dry check verifies the route without inspecting text or posting Return")
+        try await dictateWeChat()
+        sender.setTapCheck(false)
+        try await tapWeChat()
+        check(SimulatedChat.keys==afterReturn,"leaving check mode cannot submit the test draft")
+        for event in [CGEventType.leftMouseDown,.keyDown,.flagsChanged] {
+            try await dictateWeChat()
+            CGEventSource.testCounts[event,default:0] += 1
+            try await tapWeChat()
+            check(SimulatedChat.keys==afterReturn && SimulatedChat.text=="模拟听写",
+                  "an intervening click, key or shortcut invalidates White in window-only WeChat")
+        }
+        try await dictateWeChat()
+        let held=uptime()
+        hid.key(7,held)
+        CGEventSource.testCounts[.leftMouseDown,default:0] += 1
+        hid.key(0,held+0.14)
+        try await Task.sleep(nanoseconds:680_000_000)
+        check(SimulatedChat.keys==afterReturn,"a click while White is down blocks the matching release")
+        try await dictateWeChat()
+        workspace.frontmostApplication=other
+        workspace.notificationCenter.post(name:NSWorkspace.didActivateApplicationNotification,
+            object:nil,userInfo:[NSWorkspace.applicationUserInfoKey:other])
+        try await Task.sleep(nanoseconds:80_000_000)
+        workspace.frontmostApplication=wechat
+        try await tapWeChat()
+        check(SimulatedChat.keys==afterReturn,"switching away and back cancels WeChat confirmation")
+        try await dictateWeChat()
+        SimulatedWindow.closeFixture()
+        try await tapWeChat()
+        SimulatedWindow.closeFixture(false)
+        check(SimulatedChat.keys==afterReturn,"another window of the same WeChat PID cannot receive Return")
+        MessengerFixture.checkingStructure=false
+        MessengerFixture.configure(ChatTarget.weChatBundle)
+        bt.simulateAudio(white:false,at:uptime())
+        try await wait { sender.idleForDaily && SimulatedChat.text=="模拟听写" }
+        MessengerFixture.select(AXUIElement("AXRow"))
+        try await tapWeChat()
+        check(SimulatedChat.keys==afterReturn,"a visible WeChat conversation change invalidates confirmation")
+        for bundle in [ChatTarget.weComBundle] {
+            let startCount=SimulatedChat.keys.count
+            MessengerFixture.configure(bundle)
+            bt.simulateAudio(white:false,at:uptime())
+            try await wait { sender.idleForDaily && SimulatedChat.text == "模拟听写" }
+            check(SimulatedChat.keys.count==startCount && SimulatedChat.clicks==clicks && !sender.skyVoice,
+                  "native chat release never sends or activates a microphone session")
+            bt.blackTap(uptime())
+            try await wait { sender.idleForDaily && sender.label.contains("黑键只听写") }
+            check(SimulatedChat.keys.count==startCount && SimulatedChat.text=="模拟听写",
+                  "black tap cannot send personal messages")
+            sender.setTapCheck(true)
+            MessengerFixture.checkingStructure=true
+            let dry=uptime()
+            hid.key(7,dry);hid.key(0,dry+0.14)
+            try await wait { sender.idleForDaily && sender.label.contains("核对通过") }
+            MessengerFixture.checkingStructure=false
+            check(SimulatedChat.keys.count==startCount && SimulatedChat.text=="模拟听写",
+                  "test mode checks chat controls without reading a draft or sending")
+            sender.setTapCheck(false)
+            // A 140 ms tap starts a 500 ms lockout at release. Exercise actual
+            // confirmation, not the transport's shorter-interval rejection.
+            try await Task.sleep(nanoseconds:680_000_000)
+            let old=uptime()
+            hid.key(7,old)
+            MessengerFixture.select(AXUIElement("AXRow"))
+            hid.key(0,old+0.14)
+            try await wait { sender.idleForDaily && sender.label.contains("未发送") }
+            check(SimulatedChat.keys.count==startCount && SimulatedChat.text=="模拟听写",
+                  "recipient changed across a white press blocks sending")
+            try await Task.sleep(nanoseconds:680_000_000)
+            MessengerFixture.configure(bundle,body:"确认后的正文")
+            let fresh=uptime()
+            hid.key(7,fresh);hid.key(0,fresh+0.14)
+            try await wait { sender.idleForDaily && SimulatedChat.text.isEmpty }
+            check(SimulatedChat.keys.count==startCount+2 && SimulatedChat.clicks==clicks,
+                  "fresh white tap submits the reviewed text once")
+            MessengerFixture.configure(bundle)
+            MessengerFixture.select(nil)
+            bt.simulateAudio(white:false,at:uptime())
+            try await wait { sender.unsavedTranscript=="模拟听写" && sender.idleForDaily }
+            check(SimulatedChat.text.isEmpty && SimulatedChat.keys.count==startCount+2 &&
+                  SimulatedChat.clicks==clicks && !model.canReleaseRemote,
+                  "without a selected conversation the transcript stays in Feigu only")
+            sender.discardTranscript()
+        }
+        sender.shutdown()
+        bt.flush()
+        func relaunch(_ device:UUID,expectDirect:Bool,expectWhite:Bool?=nil) async throws {
+            let saved=LaunchConnection(defaults:prefs)
+            saved.remember(device)
+            saved.rememberDaily(device)
+            let transport=BluetoothManager(launch:saved)
+            let app=CaptureModel(bluetooth:transport,location:selectedFolder(dir,defaults:prefs))
+            defer { app.sender.shutdown();transport.flush() }
+            transport.connectFake(device)
+            try await wait { app.sender.dailyActive }
+            check(app.sender.weChatDirect==expectDirect,"WeChat direct setting survives launch for the opted-in remote only")
+            check(app.sender.weChatWhite==(expectWhite ?? expectDirect),"WeChat White survives restart for the opted-in remote only")
+            if expectDirect {
+                app.sender.setWeChatDirect(false)
+                check(!app.sender.weChatWhite,"turning off WeChat direct input revokes White")
+            }
+        }
+        try await relaunch(id,expectDirect:true)
+        try await relaunch(id,expectDirect:false)
+        // Re-enabling direct entry alone must not restore an older White opt-in.
+        launch.rememberWeChatDirect(id)
+        try await relaunch(id,expectDirect:true,expectWhite:false)
+        // Enrolling another remote must not transfer either choice.
+        launch.rememberWeChatDirect(id)
+        launch.rememberWeChatWhite(id)
+        try await relaunch(UUID(),expectDirect:false)
     }
     @MainActor static func skyRounds(dir:URL) async throws {
         let suite = "SkyVoice-" + UUID().uuidString
@@ -884,7 +1230,7 @@ func check(_ success:Bool,_ label:String) {
         let launch = LaunchConnection(defaults:prefs), id = UUID()
         launch.remember(id)
         let bt = BluetoothManager(launch:launch)
-        let model = CaptureModel(bluetooth:bt,location:RecordingLocation(defaults:prefs,suggested:dir))
+        let model = CaptureModel(bluetooth:bt,location:selectedFolder(dir,defaults:prefs))
         let sender = model.sender
         defer { sender.shutdown();bt.flush() }
         func wait(_ condition:()->Bool) async throws {
@@ -1073,7 +1419,7 @@ func check(_ success:Bool,_ label:String) {
         let launch = LaunchConnection(defaults:prefs), id = UUID()
         launch.remember(id)
         let bt = BluetoothManager(launch:launch)
-        let model = CaptureModel(bluetooth:bt,location:RecordingLocation(defaults:prefs,suggested:dir))
+        let model = CaptureModel(bluetooth:bt,location:selectedFolder(dir,defaults:prefs))
         let sender = model.sender
         defer { sender.shutdown();bt.flush() }
         func wait(_ condition:()->Bool) async throws {
@@ -1750,7 +2096,7 @@ func check(_ success:Bool,_ label:String) {
         let launch = LaunchConnection(defaults:prefs)
         launch.remember(id)
         let bt = BluetoothManager(launch:launch)
-        let model = CaptureModel(bluetooth:bt,location:RecordingLocation(defaults:prefs,suggested:dir))
+        let model = CaptureModel(bluetooth:bt,location:selectedFolder(dir,defaults:prefs))
         let sender = model.sender
         defer { sender.shutdown();bt.flush() }
         func wait(_ condition:()->Bool) async throws {

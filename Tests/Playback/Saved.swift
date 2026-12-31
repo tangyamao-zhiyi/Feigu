@@ -18,8 +18,9 @@ struct SavedRecordingTests {
         defer { prefs.removePersistentDomain(forName:name) }
         let board=NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let model=CaptureModel(bluetooth:BluetoothManager(launch:LaunchConnection(defaults:prefs)),
-                               location:RecordingLocation(defaults:prefs,suggested:dir))
+        let location=RecordingLocation(defaults:prefs)
+        precondition(location.select(dir))
+        let model=CaptureModel(bluetooth:BluetoothManager(launch:LaunchConnection(defaults:prefs)), location:location)
         let file=dir.appendingPathComponent("录音 测试-1.wav")
         let next=dir.appendingPathComponent("录音 测试-2.wav")
         let data=PreviewClip(rate:16000,samples:[Int16](repeating:0,count:16000)).waveData(mode:.original)

@@ -191,6 +191,12 @@ check(capture.metrics.issue != nil, "short sessions report the precise unmet che
 
 let chromeID = "com.google.Chrome"
 let chatURL = URL(string:"https://www.doubao.com/chat/123")!
+for (bundle,dest) in [(ChatTarget.weChatBundle,ChatTarget.weChat),(ChatTarget.weComBundle,.weCom)] {
+    check(ChatTarget.resolve(bundle:bundle,document:nil) == dest && dest.isMessenger,"native messaging app recognized")
+    check(ChatTarget.resolve(bundle:bundle,document:chatURL) == nil && ChatTarget.resolve(bundle:bundle+".helper",document:nil) == nil,
+          "embedded documents and helper processes cannot send")
+    check(!ChatTarget.shortcutOrder.contains(bundle),"personal messaging stays out of the AI rotation")
+}
 check(ChatTarget.resolve(bundle:chromeID,document:chatURL) == .doubao, "Doubao conversation accepted")
 check(ChatTarget.resolve(bundle:"com.apple.Safari",document:URL(string:"https://www.doubao.com/chat/")) == .doubao, "Safari Doubao chat accepted")
 check(ChatTarget.resolve(bundle:"com.openai.chat",document:nil) == .chatGPT, "ChatGPT desktop app allowed")

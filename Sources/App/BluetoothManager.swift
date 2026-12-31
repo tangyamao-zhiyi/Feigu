@@ -418,6 +418,18 @@ final class BluetoothManager: NSObject, CBCentralManagerDelegate, CBPeripheralDe
         }
         if reason == "quit" { audioWriter.sync {} }
     }
+    // Check and stop on the BLE queue together. A newly started recording or
+    // another device must not be interrupted by a stale confirmation.
+    func releaseForOtherMac(_ id:UUID) -> Bool {
+        queue.sync {
+            guard running, linked, targetID == id, session.ready, session.phase == .idle,
+                  !session.centerBusy, !session.recordingLatched, !centerCheck, !buffer.enabled,
+                  recorder == nil, !capturingWhite, skyMode == nil, forgetWindow == nil else { return false }
+            launch.setEnabled(false,readyRemote:nil)
+            shutDown("switch_mac","本机飞咕已断开 · 自动连接已关闭")
+            return true
+        }
+    }
     func export(_ url: URL, done: @escaping (Bool)->Void) {
         queue.async {
             let snapshot = self.log.snapshot()

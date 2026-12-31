@@ -5,6 +5,18 @@ enum ChatTarget:String {
     case doubao = "豆包"
     case codex = "Codex"
     case skydive = "Skydive"
+    case weChat = "微信"
+    case weCom = "企业微信"
+    static let weChatBundle = "com.tencent.xinWeChat"
+    static let weComBundle = "com.tencent.WeWorkMac"
+    var isMessenger:Bool { self == .weChat || self == .weCom }
+    static func messenger(_ bundle:String) -> ChatTarget? {
+        switch bundle {
+        case weChatBundle: return .weChat
+        case weComBundle: return .weCom
+        default: return nil
+        }
+    }
     static let codexBundle = "com.openai.codex"
     static let skyBundle = "com.openai.sky.dive"
     static let clients = [codexBundle, "com.openai.chat", skyBundle]
@@ -17,6 +29,9 @@ enum ChatTarget:String {
         return choices.count > 1 ? choices[(index + 1) % choices.count] : nil
     }
     static func resolve(bundle:String, document:URL?) -> ChatTarget? {
+        // Native messaging editors only. Embedded payment pages, official
+        // accounts and mini programs never inherit the desktop app's trust.
+        if let chat = messenger(bundle) { return document == nil ? chat : nil }
         if bundle == skyBundle { return document == nil ? .skydive : nil }
         let client = clients.contains(bundle)
         guard client || browsers.contains(bundle) else { return nil }

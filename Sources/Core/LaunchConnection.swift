@@ -11,6 +11,8 @@ struct LaunchConnection {
     private let dailyKey = "dailyModeRemote"
     private let dailyOptOutKey = "dailyModeDisabled"
     private let skyRelayKey = "skydiveRelayRemote"
+    private let weChatKey = "weChatDirectRemote"
+    private let weChatWhiteKey = "weChatWhiteRemote"
 
     init(defaults:UserDefaults = .standard) { self.defaults = defaults }
 
@@ -59,8 +61,31 @@ struct LaunchConnection {
             defaults.removeObject(forKey:skyRelayKey)
         }
     }
+    // Direct draft entry is a separate local choice, never implied by pairing.
+    var weChatDirectRemote:UUID? {
+        guard let id=dailyRemote,defaults.string(forKey:weChatKey)==id.uuidString else { return nil }
+        return id
+    }
+    func rememberWeChatDirect(_ id:UUID?) {
+        if let id,id != dailyRemote { return }
+        if id == nil || id != weChatDirectRemote { rememberWeChatWhite(nil) }
+        if let id { defaults.set(id.uuidString,forKey:weChatKey) }
+        else { defaults.removeObject(forKey:weChatKey) }
+    }
+    // A 0.3.88 user opted in to typing only. Never infer consent to send.
+    var weChatWhiteRemote:UUID? {
+        guard let id=weChatDirectRemote,defaults.string(forKey:weChatWhiteKey)==id.uuidString else { return nil }
+        return id
+    }
+    func rememberWeChatWhite(_ id:UUID?) {
+        if let id {
+            guard id==weChatDirectRemote else { return }
+            defaults.set(id.uuidString,forKey:weChatWhiteKey)
+        } else { defaults.removeObject(forKey:weChatWhiteKey) }
+    }
     func rememberDaily(_ id:UUID?) {
         if id == nil || id != dailyRemote {
+            rememberWeChatDirect(nil)
             rememberSkyRelay(nil)
         }
         if let id { defaults.set(id.uuidString,forKey:dailyKey) }

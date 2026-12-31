@@ -181,16 +181,16 @@ private func testRecordingLocation(in root:URL) throws {
     let defaults = UserDefaults(suiteName:suite)!
     defer { defaults.removePersistentDomain(forName:suite) }
     let music = root.appendingPathComponent("遥控器录音",isDirectory:true)
-    let storage = RecordingLocation(defaults:defaults,suggested:music)
+    let storage = RecordingLocation(defaults:defaults)
     check(storage.folder == nil && !FileManager.default.fileExists(atPath:music.path),
           "no recording folder created on startup")
     try FileManager.default.createDirectory(at:music,withIntermediateDirectories:false)
     defer { try? FileManager.default.removeItem(at:music) }
-    check(storage.folder == music, "existing Music recording folder is offered without enabling recording")
+    check(storage.folder == nil, "an existing music subfolder is never treated as a confirmed recording location")
     let chosen = root.appendingPathComponent("新位置 ①",isDirectory:true)
     try FileManager.default.createDirectory(at:chosen,withIntermediateDirectories:false)
     check(storage.select(chosen) && storage.folder == chosen, "selection stores the chosen location")
-    let afterRestart = RecordingLocation(defaults:defaults,suggested:music)
+    let afterRestart = RecordingLocation(defaults:defaults)
     let files = try FileManager.default.contentsOfDirectory(atPath:chosen.path)
     check(afterRestart.folder == chosen && files.isEmpty, "folder survives relaunch without writing audio")
     let file = chosen.appendingPathComponent("test.txt")

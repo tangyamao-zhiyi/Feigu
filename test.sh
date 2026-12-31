@@ -8,6 +8,7 @@ swiftc -parse-as-library -module-cache-path "$PWD/.build/cache" Sources/App/Quic
 .build/check-screenshot
 swiftc -module-cache-path "$PWD/.build/cache" Sources/ATVV/*.swift Sources/Core/*.swift Sources/App/{ChatDelivery,RingWindow,RemoteWindowActions}.swift Tests/Delivery/SimulatedUI.swift -o .build/check-delivery
 .build/check-delivery --setup
+.build/check-delivery --messenger
 .build/check-delivery --followup
 .build/check-delivery --editing
 .build/check-delivery --ring-window

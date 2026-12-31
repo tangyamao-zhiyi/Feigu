@@ -6,10 +6,26 @@
 <p align="center">Google Chromecast Voice Remote for macOS　·　实测型号 <strong>G9N9N</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.83"><strong>下载 v0.3.83</strong></a>　　·　　<a href="docs/feigu-guide.png">高清按键图</a>　　·　　<a href="docs/usage.md">使用说明</a>　　·　　<a href="#从源码构建">从源码构建</a>
+  <a href="https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.89"><strong>下载 v0.3.89</strong></a>　　·　　<a href="docs/feigu-guide.png">高清按键图</a>　　·　　<a href="docs/usage.md">使用说明</a>　　·　　<a href="#从源码构建">从源码构建</a>
 </p>
 
-用谷歌 Chromecast 蓝牙遥控器在 Mac 上进行语音输入、选窗、截图、鼠标移动、录音和 PPT 翻页。按住黑键说话，松开后文字就插在光标处。说错了，轻按返回键撤销这一段。确认无误后，短按白色中键发送。
+用谷歌 Chromecast 蓝牙遥控器在 Mac 上进行语音输入、选窗、截图、鼠标移动、录音和 PPT 翻页。点好输入框，按住黑键说话，松开看草稿。核对收件人和全部文字后，在支持的聊天中短按白色中键确认发送。
+
+## 0.3.89 新功能
+
+**普通微信**默认先显示预览。想用遥控器完成听写和确认，在「日常模式 → 普通微信」依次打开「松开黑键直接填入」和「短按白键发送」。从旧版升级后，第二个开关需单独开启。
+
+1. 先在「文件传输助手」点底部空白消息框，按住黑键说话，松开等字填完。
+2. 自己核对聊天对象和框内全部文字，保持原窗口不动。60 秒内轻按一次白键，相当于按一次回车。原有文字也会一起发送。飞咕无法可靠确认普通微信的收件人。
+3. 如果改了字、点了别处、切换窗口、从浮窗填入或超过 60 秒，请在微信里手动发送。鼠标模式下先退出鼠标模式再听写。黑键在微信里只听写。
+
+**企业微信**在主窗口点底部消息框，按住黑键说话，松开填草稿。核对收件人和完整草稿，将光标放在末尾，短按白键。无法确认会话时，可在飞咕点「复制文字」自行粘贴。
+
+**微信和 Codex 都发不了？** 「测试与诊断 → 测试短按（不发送）」会暂停多个应用的短按发送。清掉测试文字，点击「结束核对」，看到「听写已开启」后在微信重新听写。Codex 仍在回复时，请等回复结束后再按一次，提前按下不会排队。
+
+**两台 Mac 轮流用一只遥控器**。在原来的 Mac 点「换台 Mac」，断开连接，在另一台 Mac 的蓝牙设置中连接。两台电脑分别授权并选择录音文件夹。[查看详细步骤](docs/usage.md#两台-mac-轮流用一只遥控器)
+
+## 常用操作
 
 | 想做什么 | 怎么按 |
 | --- | --- |
@@ -36,15 +52,15 @@
 需要 **Apple 芯片 Mac**。收音和录音需要 macOS 13 或更新版本，日常模式和中文听写需要 macOS 26 或更新版本及本机中文语音模型。
 
 > [!IMPORTANT]
-> [完整安装包](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.83/Feigu-0.3.83-macOS-arm64.pkg) 为开发构建，**没有 Developer ID 安装包签名，未经 Apple 公证**。包含系统级音频插件，需管理员确认。请先核对[下载页的 SHA-256](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.83)。若系统拦截，请停止安装，保留安全保护。
+> [完整安装包](https://github.com/tangyamao-zhiyi/Feigu/releases/download/v0.3.89/Feigu-0.3.89-macOS-arm64.pkg) 为开发构建，**没有 Developer ID 安装包签名，未经 Apple 公证**。包含系统级音频插件，需管理员确认。请先核对[下载页的 SHA-256](https://github.com/tangyamao-zhiyi/Feigu/releases/tag/v0.3.89)。若系统拦截，请停止安装，保留安全保护。
 
 1. 在「系统设置 → 蓝牙」中配对遥控器，从「应用程序」打开飞咕。
-2. 按窗口提示核对型号、允许蓝牙和辅助功能，选择录音目录。
-3. 看到「设备和权限已就绪」后，点进空白聊天框，先试试听写和撤销。
+2. 按窗口提示核对型号、允许蓝牙和辅助功能，在弹出的文件夹选择框中选好录音目录并点「确认并启用」。取消后可点「选择文件夹并启用…」。
+3. 看到「设备和权限已就绪」后，点进空白输入框试试听写。普通听写可直接试用。若首次使用 Skydive 时提示插件已安装但未就绪，保存工作后重启这台 Mac。
 
 更新后从「应用程序」打开「飞咕」，按窗口标题确认版本。Mac 可能要求重新允许蓝牙和辅助功能。首次双击 Home 时，按系统提示授予屏幕录制权限。
 
-![飞咕主窗口，模拟连接状态下的动态按键图解和日常模式](docs/window.png)
+![飞咕主窗口，模拟连接状态下的微信双开关与换台 Mac 入口](docs/window.png)
 
 [查看鼠标模式示意](docs/window-wide.png)　·　[安装或卸载 Skydive 麦克风插件](Driver/安装与恢复.md)
 
@@ -52,9 +68,9 @@
 
 [互动遥控器](https://tangyamao-zhiyi.github.io/Feigu/#keys)　·　[高清 PNG](docs/feigu-guide.png)　·　[矢量 SVG](docs/feigu-guide.svg)　·　[完整说明与常见问题](docs/usage.md)
 
-![飞咕 0.3.83 的 11 组按键和 Home 三种按法](docs/feigu-guide.png)
+![飞咕 0.3.89 的 11 组按键、微信听写和换台 Mac](docs/feigu-guide.png)
 
-**发送前请确认对话和正文。** 鼠标模式下，若焦点仍在聊天输入框里，白键也可能发送。 短按白键可发送手打或修改过的内容，短按黑键可发送 60 秒内未改的纯听写草稿。Codex 和 Skydive 收到指令后可能执行任务。
+**发送前请确认对话和正文。** 在支持的 AI 聊天里，鼠标模式下若焦点仍在输入框，白键也可能发送。短按白键可发送手打或修改过的内容，短按黑键可发送 60 秒内未改的纯听写草稿。微信和企业微信按上面的专用步骤操作。Codex 和 Skydive 收到指令后可能执行任务。
 
 <details>
 <summary><strong>声音、文字与权限</strong></summary>
@@ -76,7 +92,7 @@ cd Feigu
 bash build.sh
 ```
 
-主程序位于 `Build/0.3.83/飞咕.app`。普通听写、录音和翻页可独立使用。开发时按需运行以下命令。
+主程序位于 `Build/0.3.89/飞咕.app`。普通听写、录音和翻页可独立使用。开发时按需运行以下命令。
 
 ```bash
 bash test.sh       # 离线检查，使用模拟窗口和合成音频

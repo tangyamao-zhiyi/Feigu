@@ -3,6 +3,7 @@ import AVFoundation
 import Speech
 
 enum DictationError: Error {
+    case chatIdentity
     case noManualSendButton, codexFirstMismatch, codexTailMismatch
     case missing, format, empty, interrupted, unsafeTarget, draft, unavailable, failedWrite, unconfirmed
     case permission, unsupportedApp, noWindow, noPage, noWebArea, noAddress, noEditor, ambiguousEditor, unreadableEditor, focusChanged

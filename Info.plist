@@ -7,8 +7,8 @@
 <key>CFBundleExecutable</key><string>AIVoiceRemote</string>
 <key>CFBundleIdentifier</key><string>local.aivoiceremote.capture</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
-<key>CFBundleVersion</key><string>89</string>
-<key>CFBundleShortVersionString</key><string>0.3.83</string>
+<key>CFBundleVersion</key><string>95</string>
+<key>CFBundleShortVersionString</key><string>0.3.89</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>仅连接 Chromecast 遥控器，用于收音、试听和可选的本机听写。开启松开发送后，识别文字会提交给前台对话。</string>
